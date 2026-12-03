@@ -145,7 +145,7 @@ export function TitleScreen({
         </section>
 
         {/* Primary Action CTAs */}
-        <div className="flex flex-wrap items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2 sm:gap-2.5">
           <button
             type="button"
             data-start="true"
@@ -153,7 +153,7 @@ export function TitleScreen({
               e.currentTarget.blur();
               onStartNew(selectedMap.id);
             }}
-            className="flex items-center justify-center gap-2 px-5 py-2.5 rounded-lg bg-[#e6981c] hover:bg-[#f5ad34] active:translate-y-[1px] text-[#11151d] font-bold text-sm tracking-wide border-2 border-[#0b0e14] shadow-[0_6px_20px_rgba(0,0,0,0.45)] transition-colors cursor-pointer whitespace-nowrap"
+            className="flex-1 sm:flex-none flex items-center justify-center gap-2 px-4 sm:px-5 py-2.5 min-h-[44px] rounded-lg bg-[#e6981c] hover:bg-[#f5ad34] active:translate-y-[1px] text-[#11151d] font-bold text-sm tracking-wide border-2 border-[#0b0e14] shadow-[0_6px_20px_rgba(0,0,0,0.45)] transition-colors cursor-pointer whitespace-nowrap"
           >
             <Play className="w-4 h-4 fill-current" />
             <span>Iniciar Defensa · Nivel {selectedMap.index + 1}</span>
@@ -166,7 +166,7 @@ export function TitleScreen({
               e.currentTarget.blur();
               onOpenSkillTree();
             }}
-            className="flex items-center gap-2 px-4 py-2.5 rounded-lg bg-[#211d32]/95 hover:bg-[#2d2746] text-[#e5d8ff] border border-[#62508f] hover:border-[#b794f4] text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap"
+            className="flex-1 sm:flex-none flex items-center justify-center gap-2 px-3.5 sm:px-4 py-2.5 min-h-[44px] rounded-lg bg-[#211d32]/95 hover:bg-[#2d2746] text-[#e5d8ff] border border-[#62508f] hover:border-[#b794f4] text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap"
           >
             <Sparkles className="w-4 h-4 text-[#c4a7ff]" />
             <span>Árbol de Habilidades</span>
@@ -182,7 +182,7 @@ export function TitleScreen({
                 e.currentTarget.blur();
                 onContinueRun();
               }}
-              className="flex items-center gap-2 px-4 py-2.5 rounded-lg bg-[#1d2431]/95 hover:bg-[#273142] text-[#eef1f6] border border-[#4a576e] hover:border-[#f5a623] text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap"
+              className="w-full sm:w-auto flex items-center justify-center gap-2 px-4 py-2.5 min-h-[44px] rounded-lg bg-[#1d2431]/95 hover:bg-[#273142] text-[#eef1f6] border border-[#4a576e] hover:border-[#f5a623] text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap"
             >
               <span>
                 Continuar · {savedRunMap.name.split(' ')[0]} (Ol. {profile.activeRun.wave})
@@ -193,9 +193,12 @@ export function TitleScreen({
       </main>
 
       {/* Bottom single-line flat control hint */}
-      <footer className="relative z-10 flex items-center justify-between text-[11px] text-[#b7c2d4] hud-text-stroke shrink-0">
-        <span>
-          Clic Construir · 1–5 Seleccionar Torre · Q Lluvia de Flechas · Espacio Lanzar Oleada · Esc Pausa
+      <footer className="relative z-10 flex items-center justify-between text-[11px] text-[#b7c2d4] hud-text-stroke shrink-0 pt-2">
+        <span className="hidden sm:inline">
+          Clic Construir · Arrastrar Mover Mapa · Rueda/+/- Zoom · 1–5 Torre · Q Lluvia · Espacio Oleada · Esc Pausa
+        </span>
+        <span className="sm:hidden">
+          Toca Construir · Arrastra Mover · Pellizca o +/- para Zoom
         </span>
       </footer>
     </div>

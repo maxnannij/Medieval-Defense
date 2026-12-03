@@ -1,4 +1,13 @@
 import { soundEngine } from './audio';
+import {
+  clampCamera,
+  computeCameraTransform,
+  getInitialPlayCamera,
+  panCameraByScreenDelta,
+  zoomCameraAtPoint,
+  type CameraState,
+  type CameraViewport,
+} from './camera';
 import { MAPS, WORLD_HEIGHT, WORLD_WIDTH, getMapById } from './maps';
 import { createRandomMapSeed, generateProceduralMap } from './procedural';
 import {
@@ -87,10 +96,10 @@ export interface EngineCallbacks {
   onMasteryDelta: (delta: number) => void;
 }
 
-const PARTICLE_POOL_SIZE = 600;
-const FLOATING_TEXT_POOL_SIZE = 48;
+const PARTICLE_POOL_SIZE = 720;
+const FLOATING_TEXT_POOL_SIZE = 54;
 const VOLLEY_MAX_COOLDOWN = 24;
-const VOLLEY_RADIUS = 115;
+const VOLLEY_RADIUS = 150;
 const AUTO_WAVE_DELAY = 14;
 const HASH_CELL_SIZE = 36;
 const KILLS_PER_MASTERY_POINT = 20;
@@ -110,7 +119,13 @@ export class TowerDefenseEngine {
   private lastTimestamp = 0;
   private visualTime = 0;
 
-  // Viewport transform (world 1280x760 fitted cleanly into canvas with DPR)
+  // Viewport & interactive camera transform (world 2560x1520 with zoom & pan)
+  private camera: CameraState = {
+    zoom: 1,
+    centerX: WORLD_WIDTH * 0.5,
+    centerY: WORLD_HEIGHT * 0.5,
+  };
+  private pressedPanKeys: Set<string> = new Set();
   private viewScale = 1;
   private viewOffsetX = 0;
   private viewOffsetY = 0;
@@ -257,9 +272,51 @@ export class TowerDefenseEngine {
     window.clearTimeout(this.timeoutId);
   }
 
+  private getCameraViewport(): CameraViewport {
+    if (this.gameState === 'title') {
+      return {
+        width: this.canvasCssWidth,
+        height: this.canvasCssHeight,
+        padTop: 0,
+        padBottom: 0,
+      };
+    }
+    const isMobile = this.canvasCssWidth < 640;
+    return {
+      width: this.canvasCssWidth,
+      height: this.canvasCssHeight,
+      padTop: isMobile ? 56 : 56,
+      padBottom: isMobile ? 124 : 88,
+    };
+  }
+
+  private applyCameraTransform() {
+    const viewport = this.getCameraViewport();
+    const world = { width: WORLD_WIDTH, height: WORLD_HEIGHT };
+
+    if (this.gameState === 'title') {
+      const titleCam: CameraState = {
+        zoom: 1.32,
+        centerX: WORLD_WIDTH * 0.52,
+        centerY: WORLD_HEIGHT * 0.42,
+      };
+      const tf = computeCameraTransform(titleCam, viewport, world, true);
+      this.viewScale = tf.scale;
+      this.viewOffsetX = tf.offsetX;
+      this.viewOffsetY = tf.offsetY;
+      return;
+    }
+
+    this.camera = clampCamera(this.camera, viewport, world, false);
+    const tf = computeCameraTransform(this.camera, viewport, world, false);
+    this.viewScale = tf.scale;
+    this.viewOffsetX = tf.offsetX;
+    this.viewOffsetY = tf.offsetY;
+  }
+
   resize() {
     const rect = this.canvas.getBoundingClientRect();
-    const cssW = Math.max(320, rect.width || window.innerWidth);
+    const cssW = Math.max(300, rect.width || window.innerWidth);
     const cssH = Math.max(240, rect.height || window.innerHeight);
     const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
 
@@ -269,21 +326,84 @@ export class TowerDefenseEngine {
     this.canvas.height = Math.round(cssH * dpr);
     this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-    // Reserve subtle vertical headroom on playing mode so top HUD & bottom dock don't obscure build pads
-    const padTop = this.gameState === 'title' ? 0 : 54;
-    const padBottom = this.gameState === 'title' ? 0 : 88;
-    const availW = cssW;
-    const availH = Math.max(200, cssH - padTop - padBottom);
-
-    const scale =
-      this.gameState === 'title'
-        ? Math.max(cssW / WORLD_WIDTH, cssH / WORLD_HEIGHT)
-        : Math.min(availW / WORLD_WIDTH, availH / WORLD_HEIGHT);
-
-    this.viewScale = scale;
-    this.viewOffsetX = (cssW - WORLD_WIDTH * scale) * 0.5;
-    this.viewOffsetY = padTop + (availH - WORLD_HEIGHT * scale) * 0.5;
+    this.applyCameraTransform();
     this.hudDirty = true;
+  }
+
+  zoomByFactor(factor: number, clientX?: number, clientY?: number) {
+    if (this.gameState !== 'playing' && this.gameState !== 'paused') return;
+    const rect = this.canvas.getBoundingClientRect();
+    const viewport = this.getCameraViewport();
+    const screenX =
+      clientX !== undefined ? clientX - rect.left : viewport.width * 0.5;
+    const screenY =
+      clientY !== undefined
+        ? clientY - rect.top
+        : viewport.padTop + (viewport.height - viewport.padTop - viewport.padBottom) * 0.5;
+
+    this.camera = zoomCameraAtPoint(
+      this.camera,
+      viewport,
+      { width: WORLD_WIDTH, height: WORLD_HEIGHT },
+      this.camera.zoom * factor,
+      screenX,
+      screenY
+    );
+    this.applyCameraTransform();
+    this.hudDirty = true;
+    this.emitHudSnapshot();
+  }
+
+  zoomIn() {
+    this.zoomByFactor(1.28);
+  }
+
+  zoomOut() {
+    this.zoomByFactor(1 / 1.28);
+  }
+
+  resetCameraView() {
+    if (this.gameState !== 'playing' && this.gameState !== 'paused') return;
+    const viewport = this.getCameraViewport();
+    this.camera = clampCamera(
+      { zoom: 1, centerX: WORLD_WIDTH * 0.5, centerY: WORLD_HEIGHT * 0.5 },
+      viewport,
+      { width: WORLD_WIDTH, height: WORLD_HEIGHT },
+      false
+    );
+    this.applyCameraTransform();
+    this.hudDirty = true;
+    this.emitHudSnapshot();
+  }
+
+  panByScreenDelta(deltaScreenX: number, deltaScreenY: number) {
+    if (this.gameState !== 'playing' && this.gameState !== 'paused') return;
+    const viewport = this.getCameraViewport();
+    this.camera = panCameraByScreenDelta(
+      this.camera,
+      viewport,
+      { width: WORLD_WIDTH, height: WORLD_HEIGHT },
+      deltaScreenX,
+      deltaScreenY
+    );
+    this.applyCameraTransform();
+    if (this.selectedTowerId) {
+      this.hudDirty = true;
+      this.emitHudSnapshot();
+    }
+  }
+
+  setPanKey(key: string, pressed: boolean) {
+    const lower = key.toLowerCase();
+    if (pressed) {
+      this.pressedPanKeys.add(lower);
+    } else {
+      this.pressedPanKeys.delete(lower);
+    }
+  }
+
+  clearPanKeys() {
+    this.pressedPanKeys.clear();
   }
 
   screenToWorld(clientX: number, clientY: number): { x: number; y: number } {
@@ -305,6 +425,7 @@ export class TowerDefenseEngine {
 
   setGameState(state: GameState) {
     this.gameState = state;
+    this.pressedPanKeys.clear();
     if (state === 'title') {
       this.selectedBuildType = null;
       this.selectedTowerId = null;
@@ -366,6 +487,11 @@ export class TowerDefenseEngine {
     this.selectedTowerId = null;
     this.volleyAiming = false;
     this.gameState = 'playing';
+    this.camera = getInitialPlayCamera(
+      this.getCameraViewport(),
+      { width: WORLD_WIDTH, height: WORLD_HEIGHT },
+      this.map.goal.y
+    );
 
     this.resize();
     this.hudDirty = true;
@@ -427,6 +553,11 @@ export class TowerDefenseEngine {
     }
 
     this.gameState = 'playing';
+    this.camera = getInitialPlayCamera(
+      this.getCameraViewport(),
+      { width: WORLD_WIDTH, height: WORLD_HEIGHT },
+      this.map.goal.y
+    );
     this.resize();
     this.hudDirty = true;
     this.emitHudSnapshot();
@@ -477,25 +608,29 @@ export class TowerDefenseEngine {
     const map = this.map;
     const seedPoints: Array<{ x: number; y: number; arch: EnemyArchetype }> = [];
     // Left flank stream
-    for (let i = 0; i < 36; i++) {
-      const col = i % 3;
-      const row = Math.floor(i / 3);
-      seedPoints.push({
-        x: 258 + col * 24 + (Math.random() * 10 - 5),
-        y: 35 + row * 28 + (Math.random() * 10 - 5),
-        arch: i % 9 === 0 ? 'orc_brute' : 'orc_grunt',
-      });
+    for (let i = 0; i < 48; i++) {
+      const col = i % 4;
+      const row = Math.floor(i / 4);
+      const bx = 490 + col * 34 + (Math.random() * 14 - 7);
+      const by = 60 + row * 48 + (Math.random() * 14 - 7);
+      if (isPointWalkable(map, bx, by, 16)) {
+        seedPoints.push({
+          x: bx,
+          y: by,
+          arch: i % 9 === 0 ? 'orc_brute' : 'orc_grunt',
+        });
+      }
     }
     // Right/center diagonal sweeping horde stream
-    for (let i = 0; i < 72; i++) {
-      const t = i / 72;
-      const band = (i % 5) - 2;
-      const baseX = 500 + t * 380 + band * 21;
-      const baseY = 26 + t * 340 + Math.abs(band) * 7;
-      if (isPointWalkable(map, baseX, baseY, 14)) {
+    for (let i = 0; i < 96; i++) {
+      const t = i / 96;
+      const band = (i % 6) - 2.5;
+      const baseX = 980 + t * 760 + band * 34;
+      const baseY = 55 + t * 680 + Math.abs(band) * 12;
+      if (isPointWalkable(map, baseX, baseY, 16)) {
         seedPoints.push({
-          x: baseX + (Math.random() * 10 - 5),
-          y: baseY + (Math.random() * 10 - 5),
+          x: baseX + (Math.random() * 14 - 7),
+          y: baseY + (Math.random() * 14 - 7),
           arch: i % 11 === 0 ? 'orc_brute' : i % 7 === 0 ? 'orc_shield' : 'orc_grunt',
         });
       }
@@ -503,7 +638,7 @@ export class TowerDefenseEngine {
     for (const sp of seedPoints) {
       this.spawnEnemyAt(sp.arch, sp.x, sp.y, 3);
     }
-    this.attractSpawnTimer = 0.25;
+    this.attractSpawnTimer = 0.2;
   }
 
   private bakeStaticMapLayer() {
@@ -518,10 +653,10 @@ export class TowerDefenseEngine {
 
     // Subtle stratified rock texture outside the cavern
     ctx.fillStyle = 'rgba(10, 13, 19, 0.28)';
-    for (let i = 0; i < 240; i++) {
-      const rx = (i * 197) % WORLD_WIDTH;
-      const ry = (i * 313) % WORLD_HEIGHT;
-      ctx.fillRect(rx, ry, 28 + (i % 40), 3);
+    for (let i = 0; i < 420; i++) {
+      const rx = (i * 389) % WORLD_WIDTH;
+      const ry = (i * 617) % WORLD_HEIGHT;
+      ctx.fillRect(rx, ry, 36 + (i % 56), 4);
     }
 
     // 2. Cavern playable floor clipped inside cavernPolygon
@@ -534,14 +669,14 @@ export class TowerDefenseEngine {
     ctx.closePath();
     ctx.clip();
 
-    // Cool desaturated slate-blue cavern stone gradient (exact match to reference!)
+    // Cool desaturated slate-blue cavern stone gradient across the double-sized hall
     const floorGrad = ctx.createRadialGradient(
       WORLD_WIDTH * 0.5,
       WORLD_HEIGHT * 0.45,
-      60,
+      120,
       WORLD_WIDTH * 0.5,
       WORLD_HEIGHT * 0.5,
-      780
+      1540
     );
     floorGrad.addColorStop(0, '#78849a');
     floorGrad.addColorStop(0.65, '#687489');
@@ -551,30 +686,30 @@ export class TowerDefenseEngine {
 
     // Subtle stone flagstone seams
     ctx.strokeStyle = 'rgba(20, 26, 36, 0.08)';
-    ctx.lineWidth = 1;
-    for (let x = 0; x < WORLD_WIDTH; x += 64) {
+    ctx.lineWidth = 1.25;
+    for (let x = 0; x < WORLD_WIDTH; x += 80) {
       ctx.beginPath();
       ctx.moveTo(x, 0);
       ctx.lineTo(x, WORLD_HEIGHT);
       ctx.stroke();
     }
-    for (let y = 0; y < WORLD_HEIGHT; y += 64) {
+    for (let y = 0; y < WORLD_HEIGHT; y += 80) {
       ctx.beginPath();
       ctx.moveTo(0, y);
       ctx.lineTo(WORLD_WIDTH, y);
       ctx.stroke();
     }
 
-    // Crisp pebble/gravel flecks scattered on the stone floor (like reference!)
-    let seed = this.map.index * 9973 + 1337;
+    // Crisp pebble/gravel flecks scattered on the stone floor
+    let seed = (this.map.seed ?? this.map.index * 9973) + 1337;
     const rand = () => {
       seed = (seed * 16807) % 2147483647;
       return (seed - 1) / 2147483646;
     };
-    for (let i = 0; i < 420; i++) {
+    for (let i = 0; i < 860; i++) {
       const px = rand() * WORLD_WIDTH;
       const py = rand() * WORLD_HEIGHT;
-      const sz = rand() < 0.8 ? 1.6 : 2.6;
+      const sz = rand() < 0.8 ? 2.1 : 3.2;
       ctx.fillStyle = rand() < 0.72 ? 'rgba(18, 22, 30, 0.42)' : 'rgba(205, 215, 232, 0.22)';
       ctx.beginPath();
       ctx.arc(px, py, sz, 0, Math.PI * 2);
@@ -696,46 +831,46 @@ export class TowerDefenseEngine {
     ctx.save();
     ctx.translate(gx, gy);
 
-    // Fortified iron & stone threshold pad
+    // Fortified iron & stone threshold pad scaled for the grand 2x cavern
     ctx.fillStyle = '#252b36';
     ctx.strokeStyle = '#090c10';
-    ctx.lineWidth = 3.5;
+    ctx.lineWidth = 4;
     ctx.beginPath();
-    ctx.roundRect(-58, -26, 116, 52, 8);
+    ctx.roundRect(-76, -32, 152, 64, 10);
     ctx.fill();
     ctx.stroke();
 
     // Iron portcullis bars
     ctx.strokeStyle = '#536075';
-    ctx.lineWidth = 3;
-    for (let x = -42; x <= 42; x += 14) {
+    ctx.lineWidth = 3.5;
+    for (let x = -56; x <= 56; x += 16) {
       ctx.beginPath();
-      ctx.moveTo(x, -20);
-      ctx.lineTo(x, 20);
+      ctx.moveTo(x, -25);
+      ctx.lineTo(x, 25);
       ctx.stroke();
     }
     ctx.strokeStyle = '#8b99b0';
-    ctx.lineWidth = 2.5;
+    ctx.lineWidth = 3;
     ctx.beginPath();
-    ctx.moveTo(-48, -6);
-    ctx.lineTo(48, -6);
-    ctx.moveTo(-48, 6);
-    ctx.lineTo(48, 6);
+    ctx.moveTo(-62, -8);
+    ctx.lineTo(62, -8);
+    ctx.moveTo(-62, 8);
+    ctx.lineTo(62, 8);
     ctx.stroke();
 
     // Flanking stone gate towers with warm glowing ember slits
-    for (const sx of [-54, 54]) {
+    for (const sx of [-70, 70]) {
       ctx.fillStyle = '#384152';
       ctx.strokeStyle = '#090c10';
-      ctx.lineWidth = 3;
+      ctx.lineWidth = 3.5;
       ctx.beginPath();
-      ctx.arc(sx, 0, 16, 0, Math.PI * 2);
+      ctx.arc(sx, 0, 20, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
 
       ctx.fillStyle = '#f5a623';
       ctx.beginPath();
-      ctx.arc(sx, 0, 5.5, 0, Math.PI * 2);
+      ctx.arc(sx, 0, 6.8, 0, Math.PI * 2);
       ctx.fill();
     }
 
@@ -903,11 +1038,16 @@ export class TowerDefenseEngine {
     this.emitHudSnapshot();
   }
 
+  private getEffectivePadHitRadius(): number {
+    // Generous touch/click target (at least ~28 CSS px radius) without bleeding into neighboring pads
+    return Math.min(68, Math.max(40, 28 / Math.max(0.15, this.viewScale)));
+  }
+
   handlePointerMove(clientX: number, clientY: number) {
     const pos = this.screenToWorld(clientX, clientY);
     this.pointerWorldX = pos.x;
     this.pointerWorldY = pos.y;
-    const pad = this.findPadNear(pos.x, pos.y, 34);
+    const pad = this.findPadNear(pos.x, pos.y, this.getEffectivePadHitRadius());
     this.hoveredPadId = pad ? pad.id : null;
   }
 
@@ -922,7 +1062,7 @@ export class TowerDefenseEngine {
       return;
     }
 
-    const pad = this.findPadNear(pos.x, pos.y, 36);
+    const pad = this.findPadNear(pos.x, pos.y, this.getEffectivePadHitRadius());
     if (pad) {
       const existing = this.towers.find((t) => t.padId === pad.id);
       if (existing) {
@@ -1070,6 +1210,20 @@ export class TowerDefenseEngine {
       return;
     }
 
+    // Smooth WASD / Arrow camera panning when zoomed in
+    if (this.pressedPanKeys.size > 0) {
+      let panX = 0;
+      let panY = 0;
+      if (this.pressedPanKeys.has('a') || this.pressedPanKeys.has('arrowleft')) panX += 1;
+      if (this.pressedPanKeys.has('d') || this.pressedPanKeys.has('arrowright')) panX -= 1;
+      if (this.pressedPanKeys.has('w') || this.pressedPanKeys.has('arrowup')) panY += 1;
+      if (this.pressedPanKeys.has('s') || this.pressedPanKeys.has('arrowdown')) panY -= 1;
+      if (panX !== 0 || panY !== 0) {
+        const panSpeed = 620 * dt;
+        this.panByScreenDelta(panX * panSpeed, panY * panSpeed);
+      }
+    }
+
     if (this.unlockedBannerTimer > 0) {
       this.unlockedBannerTimer -= dt;
       if (this.unlockedBannerTimer <= 0) {
@@ -1135,8 +1289,8 @@ export class TowerDefenseEngine {
 
   private updateAttractMode(dt: number) {
     this.attractSpawnTimer -= dt;
-    if (this.attractSpawnTimer <= 0 && this.enemies.length < 115) {
-      this.attractSpawnTimer = 0.22;
+    if (this.attractSpawnTimer <= 0 && this.enemies.length < 155) {
+      this.attractSpawnTimer = 0.2;
       const sp = this.map.spawns[Math.floor(Math.random() * this.map.spawns.length)];
       const sx = sp.x + Math.random() * sp.w;
       const sy = sp.y + Math.random() * sp.h;
@@ -2175,21 +2329,21 @@ export class TowerDefenseEngine {
         : buildActive
         ? 'rgba(245, 166, 35, 0.62)'
         : 'rgba(18, 22, 30, 0.68)';
-      ctx.lineWidth = isHovered && buildActive ? 2.8 : 2;
+      ctx.lineWidth = isHovered && buildActive ? 3.2 : 2.4;
 
       ctx.beginPath();
-      ctx.roundRect(-20, -20, 40, 40, 7);
+      ctx.roundRect(-23, -23, 46, 46, 8);
       ctx.fill();
       ctx.stroke();
 
       // Inner cross masonry mark
-      ctx.strokeStyle = buildActive ? 'rgba(245, 196, 98, 0.55)' : 'rgba(165, 178, 198, 0.22)';
-      ctx.lineWidth = 1.6;
+      ctx.strokeStyle = buildActive ? 'rgba(245, 196, 98, 0.62)' : 'rgba(165, 178, 198, 0.28)';
+      ctx.lineWidth = 2;
       ctx.beginPath();
-      ctx.moveTo(-7, 0);
-      ctx.lineTo(7, 0);
-      ctx.moveTo(0, -7);
-      ctx.lineTo(0, 7);
+      ctx.moveTo(-8, 0);
+      ctx.lineTo(8, 0);
+      ctx.moveTo(0, -8);
+      ctx.lineTo(0, 8);
       ctx.stroke();
 
       ctx.restore();
@@ -2769,14 +2923,14 @@ export class TowerDefenseEngine {
 
   private renderFloatingTexts(ctx: CanvasRenderingContext2D) {
     ctx.save();
-    ctx.font = '700 15px "JetBrains Mono", monospace';
+    ctx.font = '700 19px "JetBrains Mono", monospace';
     ctx.textAlign = 'center';
     for (let i = 0; i < FLOATING_TEXT_POOL_SIZE; i++) {
       const ft = this.floatingTexts[i];
       if (!ft.active) continue;
       const alpha = Math.min(1, ft.life / 0.4);
       ctx.globalAlpha = alpha;
-      ctx.lineWidth = 4;
+      ctx.lineWidth = 5;
       ctx.strokeStyle = 'rgba(8, 11, 16, 0.92)';
       ctx.strokeText(ft.text, ft.x, ft.y);
       ctx.fillStyle = ft.color;
@@ -2860,6 +3014,7 @@ export class TowerDefenseEngine {
       volleyMaxCooldown: VOLLEY_MAX_COOLDOWN,
       selectedBuildType: this.selectedBuildType,
       volleyAiming: this.volleyAiming,
+      cameraZoom: Number(this.camera.zoom.toFixed(2)),
       unlockedLevelIndex: this.unlockedLevelIndex,
       selectedTower: selectedTowerInfo,
       nextLevelUnlockedJustNow: this.unlockedBanner,

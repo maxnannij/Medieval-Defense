@@ -113,7 +113,7 @@ export function SkillTreeModal({
       aria-modal="true"
       aria-labelledby="skill-tree-title"
     >
-      <div className="w-full max-w-5xl max-h-[90vh] flex flex-col rounded-xl bg-[#151a24] border-2 border-[#3c485e] shadow-[0_24px_60px_rgba(0,0,0,0.82)] overflow-hidden">
+      <div className="w-full max-w-5xl max-h-[90dvh] flex flex-col rounded-xl bg-[#151a24] border-2 border-[#3c485e] shadow-[0_24px_60px_rgba(0,0,0,0.82)] overflow-hidden">
         {/* Header */}
         <header className="flex items-center justify-between gap-4 px-5 py-3.5 bg-[#1a212e] border-b border-[#2e384b]">
           <div className="min-w-0">

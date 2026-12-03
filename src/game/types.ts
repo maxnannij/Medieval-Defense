@@ -319,6 +319,7 @@ export interface HudSnapshot {
   volleyMaxCooldown: number;
   selectedBuildType: TowerType | null;
   volleyAiming: boolean;
+  cameraZoom: number;
   unlockedLevelIndex: number;
   selectedTower: {
     id: string;

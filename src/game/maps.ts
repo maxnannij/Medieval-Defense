@@ -1,11 +1,100 @@
-import type { MapDefinition } from './types';
+import type { BuildPad, MapDefinition } from './types';
 
-export const WORLD_WIDTH = 1280;
-export const WORLD_HEIGHT = 760;
-export const GRID_COLS = 64;
-export const GRID_ROWS = 38;
+export const WORLD_WIDTH = 2560;
+export const WORLD_HEIGHT = 1520;
+export const GRID_COLS = 104;
+export const GRID_ROWS = 62;
 
-export const MAPS: MapDefinition[] = [
+type BaseMapSeed = Omit<MapDefinition, 'width' | 'height' | 'gridCols' | 'gridRows'>;
+
+/**
+ * Doubles legacy 1280x760 coordinates into the expansive 2560x1520 battlefield
+ * and enriches elevated parapets + corridors with additional tactical build pads.
+ */
+function expandTemplateToDoubleSize(base: BaseMapSeed): MapDefinition {
+  const sx = 2;
+  const sy = 2;
+
+  const obstacles = base.obstacles.map((o) => ({
+    x: Math.round(o.x * sx),
+    y: Math.round(o.y * sy),
+    w: Math.round(o.w * sx),
+    h: Math.round(o.h * sy),
+    chamfer: Math.round(o.chamfer * 1.45),
+    notch: o.notch
+      ? { w: Math.round(o.notch.w * sx), h: Math.round(o.notch.h * sy) }
+      : undefined,
+  }));
+
+  const buildPads: BuildPad[] = [];
+  let padIdx = 1;
+  const pushPad = (x: number, y: number, elevated?: boolean) => {
+    const rx = Math.round(x);
+    const ry = Math.round(y);
+    if (buildPads.some((p) => (p.x - rx) ** 2 + (p.y - ry) ** 2 < 115 * 115)) {
+      return;
+    }
+    buildPads.push({ id: `p${padIdx++}`, x: rx, y: ry, elevated });
+  };
+
+  for (const p of base.buildPads) {
+    pushPad(p.x * sx, p.y * sy, p.elevated);
+  }
+
+  // Add intermediate elevated parapet pads on the enlarged monoliths so defenses span the 2x bastions
+  for (const o of obstacles) {
+    const cols = Math.max(2, Math.min(5, Math.floor((o.w - 80) / 175)));
+    const rows = Math.max(1, Math.min(3, Math.floor((o.h - 70) / 160)));
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        const px = o.x + 68 + (cols === 1 ? (o.w - 136) * 0.5 : (c / (cols - 1)) * (o.w - 136));
+        const py = o.y + 68 + (rows === 1 ? (o.h - 136) * 0.5 : (r / (rows - 1)) * (o.h - 136));
+        if (
+          o.notch &&
+          px > o.x + o.w - o.notch.w - 38 &&
+          py > o.y + o.h - o.notch.h - 38
+        ) {
+          continue;
+        }
+        pushPad(px, py, true);
+      }
+    }
+  }
+
+  return {
+    ...base,
+    width: WORLD_WIDTH,
+    height: WORLD_HEIGHT,
+    gridCols: GRID_COLS,
+    gridRows: GRID_ROWS,
+    cavernPolygon: base.cavernPolygon.map((pt) => ({
+      x: Math.round(pt.x * sx),
+      y: Math.round(pt.y * sy),
+    })),
+    obstacles,
+    torches: base.torches.map((t) => ({
+      ...t,
+      x: Math.round(t.x * sx),
+      y: Math.round(t.y * sy),
+      radius: Math.round(t.radius * 1.55),
+    })),
+    spawns: base.spawns.map((s) => ({
+      ...s,
+      x: Math.round(s.x * sx),
+      y: Math.round(s.y * sy),
+      w: Math.round(s.w * sx),
+      h: Math.round(s.h * sy),
+    })),
+    goal: {
+      x: Math.round(base.goal.x * sx),
+      y: Math.round(base.goal.y * sy),
+      radius: Math.round(base.goal.radius * 1.28),
+    },
+    buildPads,
+  };
+}
+
+const RAW_MAPS: BaseMapSeed[] = [
   {
     id: 'desfiladero-piedra',
     index: 0,
@@ -13,10 +102,6 @@ export const MAPS: MapDefinition[] = [
     subtitle: 'Bóveda central con doble corredor de asalto',
     difficultyLabel: 'Estándar',
     unlocksTower: 'ballista',
-    width: WORLD_WIDTH,
-    height: WORLD_HEIGHT,
-    gridCols: GRID_COLS,
-    gridRows: GRID_ROWS,
     cavernPolygon: [
       { x: 185, y: 0 },
       { x: 1095, y: 0 },
@@ -46,6 +131,8 @@ export const MAPS: MapDefinition[] = [
       { x: 1118, y: 560, angle: Math.PI + 0.42, radius: 420, spread: 0.95, intensity: 1.0 },
       { x: 105, y: 110, angle: 0.55, radius: 280, spread: 0.85, intensity: 0.65 },
       { x: 1155, y: 125, angle: Math.PI - 0.52, radius: 290, spread: 0.85, intensity: 0.68 },
+      { x: 64, y: 290, angle: 0.1, radius: 320, spread: 0.88, intensity: 0.78 },
+      { x: 1200, y: 315, angle: Math.PI, radius: 320, spread: 0.88, intensity: 0.78 },
     ],
     spawns: [
       { x: 255, y: 12, w: 130, h: 36, dirX: 0, dirY: 1 },
@@ -79,10 +166,6 @@ export const MAPS: MapDefinition[] = [
     subtitle: 'Doble muro escalonado con pasillo en serpentina',
     difficultyLabel: 'Veterano',
     unlocksTower: 'catapult',
-    width: WORLD_WIDTH,
-    height: WORLD_HEIGHT,
-    gridCols: GRID_COLS,
-    gridRows: GRID_ROWS,
     cavernPolygon: [
       { x: 120, y: 0 },
       { x: 1160, y: 0 },
@@ -136,10 +219,6 @@ export const MAPS: MapDefinition[] = [
     subtitle: 'Tres corredores entre pilares de basalto oscuro',
     difficultyLabel: 'Difícil',
     unlocksTower: 'tar',
-    width: WORLD_WIDTH,
-    height: WORLD_HEIGHT,
-    gridCols: GRID_COLS,
-    gridRows: GRID_ROWS,
     cavernPolygon: [
       { x: 140, y: 0 },
       { x: 1140, y: 0 },
@@ -194,10 +273,6 @@ export const MAPS: MapDefinition[] = [
     subtitle: 'Asedio simultáneo desde brechas norte y oeste',
     difficultyLabel: 'Implacable',
     unlocksTower: 'cannon',
-    width: WORLD_WIDTH,
-    height: WORLD_HEIGHT,
-    gridCols: GRID_COLS,
-    gridRows: GRID_ROWS,
     cavernPolygon: [
       { x: 0, y: 140 },
       { x: 250, y: 0 },
@@ -253,10 +328,6 @@ export const MAPS: MapDefinition[] = [
     subtitle: 'Encrucijada abisal con cuatro columnas de fuego',
     difficultyLabel: 'Pesadilla',
     unlocksTower: 'brazier',
-    width: WORLD_WIDTH,
-    height: WORLD_HEIGHT,
-    gridCols: GRID_COLS,
-    gridRows: GRID_ROWS,
     cavernPolygon: [
       { x: 160, y: 0 },
       { x: 1120, y: 0 },
@@ -306,6 +377,8 @@ export const MAPS: MapDefinition[] = [
     unlockWaveTarget: 15,
   },
 ];
+
+export const MAPS: MapDefinition[] = RAW_MAPS.map(expandTemplateToDoubleSize);
 
 export function getMapById(id: string): MapDefinition {
   return MAPS.find((m) => m.id === id) ?? MAPS[0];

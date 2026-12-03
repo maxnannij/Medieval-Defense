@@ -360,15 +360,204 @@ export default function App() {
         return;
       }
 
+      if (e.key === '+' || e.key === '=' || e.code === 'NumpadAdd') {
+        e.preventDefault();
+        engineRef.current?.zoomIn();
+        return;
+      }
+
+      if (e.key === '-' || e.key === '_' || e.code === 'NumpadSubtract') {
+        e.preventDefault();
+        engineRef.current?.zoomOut();
+        return;
+      }
+
+      if (e.key === '0' || e.key === 'Home') {
+        e.preventDefault();
+        engineRef.current?.resetCameraView();
+        return;
+      }
+
+      if (
+        key === 'w' ||
+        key === 'a' ||
+        key === 's' ||
+        key === 'd' ||
+        key === 'arrowup' ||
+        key === 'arrowdown' ||
+        key === 'arrowleft' ||
+        key === 'arrowright'
+      ) {
+        engineRef.current?.setPanKey(key, true);
+        return;
+      }
+
       if (e.key === ' ') {
         e.preventDefault();
         engineRef.current?.callNextWaveEarly();
       }
     };
 
+    const onKeyUp = (e: KeyboardEvent) => {
+      engineRef.current?.setPanKey(e.key, false);
+    };
+
+    const onWindowBlur = () => {
+      engineRef.current?.clearPanKeys();
+    };
+
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', onWindowBlur);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', onWindowBlur);
+    };
   }, [handleCloseSkillTree, handlePauseToggle, handleStartNew, handleToggleMute, selectedMapId]);
+
+  // Unified desktop & mobile canvas camera gestures (mouse wheel zoom, 1-finger drag pan, 2-finger pinch zoom)
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+
+    interface TrackedPointer {
+      x: number;
+      y: number;
+      startX: number;
+      startY: number;
+      button: number;
+    }
+
+    const activePointers = new Map<number, TrackedPointer>();
+    let gestureMode: 'idle' | 'tap' | 'pan' | 'pinch' | 'pinch_cooldown' = 'idle';
+    let lastPinchDist = 0;
+    let lastPinchMidX = 0;
+    let lastPinchMidY = 0;
+
+    const getPinchMetrics = () => {
+      const pts = Array.from(activePointers.values());
+      const a = pts[0];
+      const b = pts[1];
+      return {
+        dist: Math.hypot(b.x - a.x, b.y - a.y),
+        midX: (a.x + b.x) * 0.5,
+        midY: (a.y + b.y) * 0.5,
+      };
+    };
+
+    const onWheel = (e: WheelEvent) => {
+      if (gameStateRef.current !== 'playing' && gameStateRef.current !== 'paused') return;
+      e.preventDefault();
+      const factor = e.deltaY < 0 ? 1.15 : 1 / 1.15;
+      engineRef.current?.zoomByFactor(factor, e.clientX, e.clientY);
+    };
+
+    const onPointerDown = (e: PointerEvent) => {
+      if (gameStateRef.current !== 'playing') return;
+      if (e.pointerType === 'mouse' && e.button !== 0 && e.button !== 1) return;
+
+      try {
+        canvas.setPointerCapture(e.pointerId);
+      } catch {
+        // Ignore capture failures on synthetic events
+      }
+
+      activePointers.set(e.pointerId, {
+        x: e.clientX,
+        y: e.clientY,
+        startX: e.clientX,
+        startY: e.clientY,
+        button: e.button,
+      });
+
+      if (activePointers.size === 1) {
+        gestureMode = e.button === 1 ? 'pan' : 'tap';
+      } else if (activePointers.size === 2) {
+        gestureMode = 'pinch';
+        const metrics = getPinchMetrics();
+        lastPinchDist = Math.max(12, metrics.dist);
+        lastPinchMidX = metrics.midX;
+        lastPinchMidY = metrics.midY;
+      }
+    };
+
+    const onPointerMove = (e: PointerEvent) => {
+      const tracked = activePointers.get(e.pointerId);
+      if (!tracked) {
+        if (e.pointerType === 'mouse') {
+          engineRef.current?.handlePointerMove(e.clientX, e.clientY);
+        }
+        return;
+      }
+
+      const prevX = tracked.x;
+      const prevY = tracked.y;
+      tracked.x = e.clientX;
+      tracked.y = e.clientY;
+
+      if (activePointers.size === 2 && gestureMode === 'pinch') {
+        const metrics = getPinchMetrics();
+        const midDx = metrics.midX - lastPinchMidX;
+        const midDy = metrics.midY - lastPinchMidY;
+        if (Math.abs(midDx) > 0.2 || Math.abs(midDy) > 0.2) {
+          engineRef.current?.panByScreenDelta(midDx, midDy);
+        }
+        if (metrics.dist > 12 && lastPinchDist > 12) {
+          const ratio = metrics.dist / lastPinchDist;
+          if (Math.abs(ratio - 1) > 0.005) {
+            engineRef.current?.zoomByFactor(ratio, metrics.midX, metrics.midY);
+          }
+        }
+        lastPinchDist = Math.max(12, metrics.dist);
+        lastPinchMidX = metrics.midX;
+        lastPinchMidY = metrics.midY;
+        return;
+      }
+
+      if (activePointers.size === 1) {
+        const totalMove = Math.hypot(tracked.x - tracked.startX, tracked.y - tracked.startY);
+        const dragThreshold = e.pointerType === 'touch' ? 12 : 8;
+        if (gestureMode === 'tap' && totalMove >= dragThreshold) {
+          gestureMode = 'pan';
+        }
+        if (gestureMode === 'pan') {
+          engineRef.current?.panByScreenDelta(tracked.x - prevX, tracked.y - prevY);
+        } else if (e.pointerType === 'mouse') {
+          engineRef.current?.handlePointerMove(e.clientX, e.clientY);
+        }
+      }
+    };
+
+    const onPointerUpOrCancel = (e: PointerEvent) => {
+      const tracked = activePointers.get(e.pointerId);
+      if (!tracked) return;
+      activePointers.delete(e.pointerId);
+
+      if (e.type === 'pointerup' && gestureMode === 'tap' && activePointers.size === 0) {
+        engineRef.current?.handleCanvasClick(e.clientX, e.clientY);
+      }
+
+      if (activePointers.size === 0) {
+        gestureMode = 'idle';
+      } else if (activePointers.size === 1 && gestureMode === 'pinch') {
+        gestureMode = 'pinch_cooldown';
+      }
+    };
+
+    canvas.addEventListener('wheel', onWheel, { passive: false });
+    canvas.addEventListener('pointerdown', onPointerDown);
+    canvas.addEventListener('pointermove', onPointerMove);
+    canvas.addEventListener('pointerup', onPointerUpOrCancel);
+    canvas.addEventListener('pointercancel', onPointerUpOrCancel);
+    return () => {
+      canvas.removeEventListener('wheel', onWheel);
+      canvas.removeEventListener('pointerdown', onPointerDown);
+      canvas.removeEventListener('pointermove', onPointerMove);
+      canvas.removeEventListener('pointerup', onPointerUpOrCancel);
+      canvas.removeEventListener('pointercancel', onPointerUpOrCancel);
+    };
+  }, []);
 
   return (
     <div className="relative w-full h-full overflow-hidden bg-[#12161d]">
@@ -377,9 +566,7 @@ export default function App() {
         <canvas
           ref={canvasRef}
           data-testid="game-canvas"
-          className="block w-full h-full cursor-crosshair"
-          onPointerMove={(e) => engineRef.current?.handlePointerMove(e.clientX, e.clientY)}
-          onClick={(e) => engineRef.current?.handleCanvasClick(e.clientX, e.clientY)}
+          className="block w-full h-full cursor-crosshair touch-none"
           onContextMenu={(e) => {
             e.preventDefault();
             engineRef.current?.cancelSelection();
@@ -411,6 +598,9 @@ export default function App() {
           onToggleMute={handleToggleMute}
           onOpenSkillTree={handleOpenSkillTree}
           onPause={handlePauseToggle}
+          onZoomIn={() => engineRef.current?.zoomIn()}
+          onZoomOut={() => engineRef.current?.zoomOut()}
+          onZoomReset={() => engineRef.current?.resetCameraView()}
           onUpgradeTower={(branch?: SpecBranch) => engineRef.current?.upgradeSelectedTower(branch)}
           onSellTower={() => engineRef.current?.sellSelectedTower()}
           onCyclePriority={() => engineRef.current?.cycleSelectedTowerPriority()}

@@ -1,6 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { MAPS } from './maps';
+import {
+  clampCamera,
+  computeCameraTransform,
+  getInitialPlayCamera,
+  panCameraByScreenDelta,
+  zoomCameraAtPoint,
+} from './camera';
+import { MAPS, WORLD_HEIGHT, WORLD_WIDTH } from './maps';
 import { generateProceduralMap } from './procedural';
 import {
   BASE_MAX_TOWER_LEVEL,
@@ -65,8 +72,14 @@ test('restored level 1 ballista deals punchy damage against wave 1 orcs', () => 
   assert.equal(shotsToKill, 3);
 });
 
-test('procedural map generator produces varied, deterministic, and connected caverns across all 5 fortresses', () => {
+test('procedural map generator produces double-sized (2560x1520) varied, deterministic, and connected caverns across all 5 fortresses', () => {
+  assert.equal(WORLD_WIDTH, 2560);
+  assert.equal(WORLD_HEIGHT, 1520);
+
   for (const template of MAPS) {
+    assert.equal(template.width, 2560);
+    assert.equal(template.height, 1520);
+
     const mapA = generateProceduralMap(template.id, 12345);
     const mapA2 = generateProceduralMap(template.id, 12345);
     const mapB = generateProceduralMap(template.id, 98765);
@@ -81,9 +94,11 @@ test('procedural map generator produces varied, deterministic, and connected cav
       mapA.goal.x !== mapB.goal.x;
     assert.ok(differentGeometry, `Expected seeds 12345 and 98765 to differ on ${template.id}`);
 
-    // Both maps must have >=10 build pads and connected flow fields from every spawn to the gate
+    // Both double-sized maps must have >=22 build pads and connected flow fields from every spawn to the gate
     for (const procMap of [mapA, mapB]) {
-      assert.ok(procMap.buildPads.length >= 10, `Expected >=10 pads on ${procMap.id}`);
+      assert.equal(procMap.width, 2560);
+      assert.equal(procMap.height, 1520);
+      assert.ok(procMap.buildPads.length >= 22, `Expected >=22 pads on ${procMap.id}, got ${procMap.buildPads.length}`);
       const field = buildFlowField(procMap);
       for (const sp of procMap.spawns) {
         const cx = sp.x + sp.w * 0.5;
@@ -93,6 +108,39 @@ test('procedural map generator produces varied, deterministic, and connected cav
       }
     }
   }
+});
+
+test('camera zoom keeps focal point anchored, clamps pan bounds, and starts zoomed-in on mobile phones', () => {
+  const world = { width: WORLD_WIDTH, height: WORLD_HEIGHT };
+  const desktopVp = { width: 1280, height: 720, padTop: 56, padBottom: 88 };
+  const mobileVp = { width: 390, height: 844, padTop: 56, padBottom: 124 };
+
+  const desktopCam = getInitialPlayCamera(desktopVp, world, 1444);
+  const mobileCam = getInitialPlayCamera(mobileVp, world, 1444);
+  assert.ok(desktopCam.zoom >= 1 && desktopCam.zoom <= 1.2, 'Desktop starts near full-map overview');
+  assert.ok(mobileCam.zoom >= 2.0, `Mobile should start zoomed-in for tappability, got ${mobileCam.zoom}`);
+
+  // Zooming around an off-center cursor keeps that exact world point anchored under the cursor
+  const cursorX = 940;
+  const cursorY = 260;
+  const beforeTf = computeCameraTransform(desktopCam, desktopVp, world);
+  const wxBefore = (cursorX - beforeTf.offsetX) / beforeTf.scale;
+  const wyBefore = (cursorY - beforeTf.offsetY) / beforeTf.scale;
+
+  const zoomed = zoomCameraAtPoint(desktopCam, desktopVp, world, 2.2, cursorX, cursorY);
+  const afterTf = computeCameraTransform(zoomed, desktopVp, world);
+  const wxAfter = (cursorX - afterTf.offsetX) / afterTf.scale;
+  const wyAfter = (cursorY - afterTf.offsetY) / afterTf.scale;
+
+  assert.ok(Math.abs(wxBefore - wxAfter) < 2, `Anchor X drifted: ${wxBefore} vs ${wxAfter}`);
+  assert.ok(Math.abs(wyBefore - wyAfter) < 2, `Anchor Y drifted: ${wyBefore} vs ${wyAfter}`);
+
+  // Extreme panning is safely clamped within world bounds
+  const panned = panCameraByScreenDelta(zoomed, desktopVp, world, 99999, 99999);
+  const clamped = clampCamera(panned, desktopVp, world);
+  assert.deepEqual(panned, clamped);
+  assert.ok(panned.centerX >= 0 && panned.centerX <= WORLD_WIDTH);
+  assert.ok(panned.centerY >= 0 && panned.centerY <= WORLD_HEIGHT);
 });
 
 test('skill tree purchases unlock extra tower levels up to 10 and block locked towers', () => {
