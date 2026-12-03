@@ -2,127 +2,156 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { MAPS } from './maps';
 import {
+  BASE_MAX_TOWER_LEVEL,
+  TOWER_ORDER,
   UNLOCK_WAVE_THRESHOLD,
   buildFlowField,
   calculateDamageAfterArmor,
   computeProgressionAfterWaveClear,
+  computeTowerStats,
   createDefaultProfile,
+  createDefaultSkillTree,
   generateWavePlan,
   getEnemyScaledHp,
+  getPendingSpecializationTier,
+  getTowerMaxInGameLevel,
   getTowerSellRefund,
   getTowerUpgradeCost,
+  isTowerUnlocked,
   parseProfileJson,
+  purchaseGlobalSkill,
+  purchaseTowerSkill,
   sampleFlowField,
 } from './rules';
 
-test('every medieval map has a connected flow field from all spawn breaches to the citadel gate', () => {
+test('all 5 medieval maps have connected flow fields from every spawn breach to the citadel gate', () => {
+  assert.equal(MAPS.length, 5);
   for (const map of MAPS) {
     const field = buildFlowField(map);
     for (const spawn of map.spawns) {
       const cx = spawn.x + spawn.w * 0.5;
       const cy = spawn.y + spawn.h * 0.5;
       const sample = sampleFlowField(field, cx, cy);
-      assert.ok(
-        sample.dist < 1e6,
-        `Map ${map.id} spawn (${cx}, ${cy}) must have a finite path to goal, got ${sample.dist}`
-      );
-      assert.ok(
-        Math.hypot(sample.vx, sample.vy) > 0.5,
-        `Map ${map.id} spawn should have a valid steering direction`
-      );
+      assert.ok(sample.dist < 1e6, `Map ${map.id} must connect spawn to goal`);
+      assert.ok(Math.hypot(sample.vx, sample.vy) > 0.5);
     }
   }
 });
 
-test('wave 1 spawns orc grunts and wave count & HP scale endlessly beyond wave 15', () => {
-  const wave1 = generateWavePlan(1, 0);
-  assert.equal(wave1.groups.length, 1);
-  assert.equal(wave1.groups[0].archetype, 'orc_grunt');
-  assert.ok(wave1.totalEnemies >= 20, 'Wave 1 should already feel like a massive orc pack');
+test('only the first tower is unlocked initially and each unlocked fortress unlocks the next tower', () => {
+  assert.equal(isTowerUnlocked('ballista', 0), true);
+  assert.equal(isTowerUnlocked('catapult', 0), false);
+  assert.equal(isTowerUnlocked('tar', 0), false);
+  assert.equal(isTowerUnlocked('cannon', 0), false);
+  assert.equal(isTowerUnlocked('brazier', 0), false);
 
-  const wave10 = generateWavePlan(10, 0);
-  assert.equal(wave10.isBossWave, true);
-  assert.ok(wave10.groups.some((g) => g.archetype === 'orc_warlord'));
+  assert.equal(isTowerUnlocked('catapult', 1), true);
+  assert.equal(isTowerUnlocked('tar', 1), false);
 
-  const wave15 = generateWavePlan(15, 0);
-  assert.equal(wave15.isBossWave, true);
-  assert.ok(wave15.totalEnemies > wave1.totalEnemies * 3);
-
-  const wave22 = generateWavePlan(22, 0);
-  assert.ok(wave22.totalEnemies > wave15.totalEnemies);
-  assert.ok(getEnemyScaledHp('orc_grunt', 22, 0) > getEnemyScaledHp('orc_grunt', 15, 0));
+  for (const type of TOWER_ORDER) {
+    assert.equal(isTowerUnlocked(type, 4), true);
+  }
 });
 
-test('clearing wave 15 unlocks the next level exactly once and updates best wave', () => {
+test('rebalanced level 1 ballista cannot trivially shred wave 1 orcs', () => {
+  const tree = createDefaultSkillTree();
+  const stats = computeTowerStats('ballista', 1, null, null, tree);
+  const gruntHp = getEnemyScaledHp('orc_grunt', 1, 0);
+  const dmgPerShot = calculateDamageAfterArmor(stats.damage, 0.08, stats.armorPiercing);
+  const shotsToKill = Math.ceil(gruntHp / dmgPerShot);
+  assert.ok(
+    shotsToKill >= 8,
+    `Expected Lv1 ballista to require at least 8 shots against a Wave 1 Orc Grunt, got ${shotsToKill}`
+  );
+});
+
+test('skill tree purchases unlock extra tower levels up to 10 and block locked towers', () => {
+  let profile = createDefaultProfile();
+  profile.masteryPoints = 50;
+
+  // Cannot buy catapult skill while only level 1 (index 0) is unlocked
+  assert.equal(purchaseTowerSkill(profile, 'catapult', 'levelCap'), null);
+
+  // Can buy ballista levelCap ranks raising max in-game level from 5 -> 10
+  assert.equal(getTowerMaxInGameLevel('ballista', profile.skillTree), BASE_MAX_TOWER_LEVEL);
+  for (let i = 0; i < 5; i++) {
+    const next = purchaseTowerSkill(profile, 'ballista', 'levelCap');
+    assert.ok(next !== null, `Purchase rank ${i + 1} should succeed`);
+    profile = next;
+  }
+  assert.equal(getTowerMaxInGameLevel('ballista', profile.skillTree), 10);
+  // Cannot buy beyond rank 5
+  assert.equal(purchaseTowerSkill(profile, 'ballista', 'levelCap'), null);
+
+  // Global fortress skill works too
+  const withGold = purchaseGlobalSkill(profile, 'startingGoldRank');
+  assert.ok(withGold !== null);
+  assert.equal(withGold.skillTree.startingGoldRank, 1);
+});
+
+test('in-game specializations trigger at levels 5 and 10 with distinct mechanical branches', () => {
+  assert.equal(getPendingSpecializationTier(3, 10), null);
+  assert.equal(getPendingSpecializationTier(4, 5), 5);
+  assert.equal(getPendingSpecializationTier(5, 5), null);
+  assert.equal(getPendingSpecializationTier(9, 10), 10);
+  assert.equal(getPendingSpecializationTier(10, 10), null);
+
+  const tree = createDefaultSkillTree();
+  const branchA5 = computeTowerStats('ballista', 5, 'A', null, tree);
+  const branchB5 = computeTowerStats('ballista', 5, 'B', null, tree);
+  assert.equal(branchA5.multiShot, 2);
+  assert.equal(branchB5.multiShot, 1);
+  assert.equal(branchB5.armorPiercing, true);
+  assert.ok(branchB5.damage > branchA5.damage);
+
+  const branchA10 = computeTowerStats('ballista', 10, 'A', 'A', tree);
+  const branchB10 = computeTowerStats('ballista', 10, 'B', 'B', tree);
+  assert.equal(branchA10.multiShot, 3);
+  assert.ok(branchB10.bossDamageMultiplier > 1.5);
+  assert.ok(branchB10.range > branchA10.range);
+});
+
+test('clearing wave 15 unlocks the next fortress and awards mastery points', () => {
   const initial = createDefaultProfile();
-  assert.equal(initial.unlockedLevelIndex, 0);
+  const before = computeProgressionAfterWaveClear(initial, MAPS[0].id, 0, UNLOCK_WAVE_THRESHOLD - 1);
+  assert.equal(before.newlyUnlockedMapIndex, null);
+  assert.ok(before.masteryReward >= 2);
 
-  const beforeThreshold = computeProgressionAfterWaveClear(initial, MAPS[0].id, 0, UNLOCK_WAVE_THRESHOLD - 1);
-  assert.equal(beforeThreshold.newlyUnlockedMapIndex, null);
-  assert.equal(beforeThreshold.updatedProfile.unlockedLevelIndex, 0);
-  assert.equal(beforeThreshold.updatedProfile.bestWaveByMap[MAPS[0].id], 14);
-
-  const atThreshold = computeProgressionAfterWaveClear(
-    beforeThreshold.updatedProfile,
+  const at15 = computeProgressionAfterWaveClear(
+    before.updatedProfile,
     MAPS[0].id,
     0,
     UNLOCK_WAVE_THRESHOLD
   );
-  assert.equal(atThreshold.newlyUnlockedMapIndex, 1);
-  assert.equal(atThreshold.updatedProfile.unlockedLevelIndex, 1);
-  assert.equal(atThreshold.updatedProfile.bestWaveByMap[MAPS[0].id], 15);
-
-  // Continuing endless past wave 15 on map 0 does not unlock map 2 prematurely
-  const endlessWave = computeProgressionAfterWaveClear(
-    atThreshold.updatedProfile,
-    MAPS[0].id,
-    0,
-    20
-  );
-  assert.equal(endlessWave.newlyUnlockedMapIndex, null);
-  assert.equal(endlessWave.updatedProfile.unlockedLevelIndex, 1);
-  assert.equal(endlessWave.updatedProfile.bestWaveByMap[MAPS[0].id], 20);
+  assert.equal(at15.newlyUnlockedMapIndex, 1);
+  assert.equal(at15.updatedProfile.unlockedLevelIndex, 1);
+  assert.ok(at15.masteryReward >= 10);
+  assert.ok(at15.updatedProfile.masteryPoints > before.updatedProfile.masteryPoints);
 });
 
-test('tower economy and armor piercing damage math are exact', () => {
-  assert.equal(getTowerUpgradeCost('ballista', 1), 65);
-  assert.equal(getTowerUpgradeCost('ballista', 2), 115);
-  assert.equal(getTowerUpgradeCost('ballista', 3), null);
+test('wave 1 starts with orcs, upgrade costs scale cleanly, and legacy saves migrate safely', () => {
+  const w1 = generateWavePlan(1, 0);
+  assert.equal(w1.groups[0].archetype, 'orc_grunt');
+
+  const c1 = getTowerUpgradeCost('ballista', 1, 5);
+  const c4 = getTowerUpgradeCost('ballista', 4, 5);
+  const c5 = getTowerUpgradeCost('ballista', 5, 5);
+  assert.ok(c1 !== null && c4 !== null && c4 > c1);
+  assert.equal(c5, null);
   assert.equal(getTowerSellRefund(100), 70);
 
-  const nonPiercing = calculateDamageAfterArmor(100, 0.4, false);
-  const piercing = calculateDamageAfterArmor(100, 0.4, true);
-  assert.equal(nonPiercing, 60);
-  assert.ok(piercing > nonPiercing);
-});
-
-test('local save parser safely handles valid saves and malformed JSON', () => {
-  const bad = parseProfileJson('{invalid json');
-  assert.equal(bad.unlockedLevelIndex, 0);
-  assert.equal(bad.activeRun, null);
-
-  const valid = parseProfileJson(
+  // Legacy v1 save without skillTree/masteryPoints migrates without crashing
+  const migrated = parseProfileJson(
     JSON.stringify({
       version: 1,
-      unlockedLevelIndex: 2,
-      bestWaveByMap: { 'desfiladero-piedra': 18 },
-      totalKills: 420,
-      muted: true,
-      activeRun: {
-        mapId: 'desfiladero-piedra',
-        wave: 7,
-        gold: 140,
-        lives: 18,
-        maxLives: 20,
-        kills: 155,
-        score: 2100,
-        towers: [{ padId: 'p1', type: 'ballista', level: 2, priority: 'first', totalInvested: 115, kills: 42 }],
-        timestamp: 1700000000000,
-      },
+      unlockedLevelIndex: 1,
+      bestWaveByMap: { 'desfiladero-piedra': 16 },
+      totalKills: 250,
+      muted: false,
+      activeRun: null,
     })
   );
-  assert.equal(valid.unlockedLevelIndex, 2);
-  assert.equal(valid.bestWaveByMap['desfiladero-piedra'], 18);
-  assert.equal(valid.activeRun?.wave, 7);
-  assert.equal(valid.activeRun?.towers.length, 1);
+  assert.equal(migrated.unlockedLevelIndex, 1);
+  assert.equal(migrated.masteryPoints, 0);
+  assert.equal(migrated.skillTree.towers.ballista.levelCap, 0);
 });

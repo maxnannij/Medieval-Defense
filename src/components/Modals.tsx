@@ -70,10 +70,16 @@ export function PauseModal({
 interface GameOverModalProps {
   summary: EndRunSnapshot;
   onRetry: () => void;
+  onOpenSkillTree: () => void;
   onReturnTitle: () => void;
 }
 
-export function GameOverModal({ summary, onRetry, onReturnTitle }: GameOverModalProps) {
+export function GameOverModal({
+  summary,
+  onRetry,
+  onOpenSkillTree,
+  onReturnTitle,
+}: GameOverModalProps) {
   return (
     <div
       className="fixed inset-0 z-30 flex items-center justify-center p-4"
@@ -93,52 +99,67 @@ export function GameOverModal({ summary, onRetry, onReturnTitle }: GameOverModal
           <p className="text-xs text-[#9ba8bd] mt-1">{summary.mapName}</p>
         </div>
 
-        <div className="grid grid-cols-3 gap-2.5 mb-5">
-          <div className="rounded-lg bg-[#12161e] border border-[#2a3344] p-3 text-center">
-            <div className="text-[11px] text-[#95a3b8] mb-1">Oleada</div>
-            <div className="font-mono-num text-xl font-bold text-[#f5c451]">
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 mb-5">
+          <div className="rounded-lg bg-[#12161e] border border-[#2a3344] p-2.5 text-center">
+            <div className="text-[11px] text-[#95a3b8] mb-0.5">Oleada</div>
+            <div className="font-mono-num text-lg font-bold text-[#f5c451]">
               {summary.waveReached}
             </div>
           </div>
-          <div className="rounded-lg bg-[#12161e] border border-[#2a3344] p-3 text-center">
-            <div className="text-[11px] text-[#95a3b8] mb-1">Mejor</div>
-            <div className="font-mono-num text-xl font-bold text-[#eef1f6]">
+          <div className="rounded-lg bg-[#12161e] border border-[#2a3344] p-2.5 text-center">
+            <div className="text-[11px] text-[#95a3b8] mb-0.5">Mejor</div>
+            <div className="font-mono-num text-lg font-bold text-[#eef1f6]">
               {summary.bestWave}
             </div>
           </div>
-          <div className="rounded-lg bg-[#12161e] border border-[#2a3344] p-3 text-center">
-            <div className="text-[11px] text-[#95a3b8] mb-1">Orcos</div>
-            <div className="font-mono-num text-xl font-bold text-[#8fb38b]">
+          <div className="rounded-lg bg-[#12161e] border border-[#2a3344] p-2.5 text-center">
+            <div className="text-[11px] text-[#95a3b8] mb-0.5">Orcos</div>
+            <div className="font-mono-num text-lg font-bold text-[#8fb38b]">
               {summary.kills}
+            </div>
+          </div>
+          <div className="rounded-lg bg-[#12161e] border border-[#433763] p-2.5 text-center">
+            <div className="text-[11px] text-[#b4a4d6] mb-0.5">Maestría</div>
+            <div className="font-mono-num text-lg font-bold text-[#d4c0ff]">
+              +{summary.masteryEarned} PM
             </div>
           </div>
         </div>
 
         {summary.unlockedNextLevel && (
-          <div className="mb-5 p-3 rounded-lg bg-[#242a1f] border border-[#5f7d47] text-center text-xs text-[#d7ebb9]">
-            Alcanzaste la oleada 15: el siguiente nivel permanece desbloqueado en tu progreso local.
+          <div className="mb-4 p-3 rounded-lg bg-[#242a1f] border border-[#5f7d47] text-center text-xs text-[#d7ebb9]">
+            Alcanzaste la oleada 15: el siguiente nivel y su torreta permanecen desbloqueados.
           </div>
         )}
 
-        <div className="flex items-center gap-3">
+        <div className="space-y-2.5">
           <button
             type="button"
             data-start="true"
             onClick={onRetry}
-            className="flex-1 flex items-center justify-center gap-2 py-3 px-4 rounded-lg bg-[#e6981c] hover:bg-[#f5ad34] text-[#11151d] font-bold text-sm border border-[#0a0d12] transition-colors cursor-pointer"
+            className="w-full flex items-center justify-center gap-2 py-3 px-4 rounded-lg bg-[#e6981c] hover:bg-[#f5ad34] text-[#11151d] font-bold text-sm border border-[#0a0d12] transition-colors cursor-pointer"
           >
             <RotateCcw className="w-4 h-4" />
             <span>Intentar de Nuevo</span>
           </button>
 
-          <button
-            type="button"
-            onClick={onReturnTitle}
-            className="flex items-center justify-center gap-2 py-3 px-4 rounded-lg bg-[#232b3a] hover:bg-[#2d374a] text-[#dce3ee] font-semibold text-sm border border-[#3e4b63] transition-colors cursor-pointer"
-          >
-            <Home className="w-4 h-4" />
-            <span>Menú</span>
-          </button>
+          <div className="flex items-center gap-2.5">
+            <button
+              type="button"
+              onClick={onOpenSkillTree}
+              className="flex-1 py-2.5 px-3 rounded-lg bg-[#211d32] hover:bg-[#2d2746] text-[#e5d8ff] font-semibold text-xs border border-[#5d4b8a] transition-colors cursor-pointer"
+            >
+              Árbol de Habilidades
+            </button>
+            <button
+              type="button"
+              onClick={onReturnTitle}
+              className="flex items-center justify-center gap-2 py-2.5 px-4 rounded-lg bg-[#232b3a] hover:bg-[#2d374a] text-[#dce3ee] font-semibold text-xs border border-[#3e4b63] transition-colors cursor-pointer"
+            >
+              <Home className="w-3.5 h-3.5" />
+              <span>Menú</span>
+            </button>
+          </div>
         </div>
       </div>
     </div>

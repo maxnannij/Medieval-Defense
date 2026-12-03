@@ -6,6 +6,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { GameHud } from './components/GameHud';
 import { GameOverModal, PauseModal } from './components/Modals';
+import { SkillTreeModal } from './components/SkillTreeModal';
 import { TitleScreen } from './components/TitleScreen';
 import { soundEngine } from './game/audio';
 import { TowerDefenseEngine } from './game/engine';
@@ -14,10 +15,21 @@ import {
   TOWER_ORDER,
   computeProgressionAfterWaveClear,
   createDefaultProfile,
+  isTowerUnlocked,
   loadProfileFromStorage,
+  purchaseGlobalSkill,
+  purchaseTowerSkill,
   saveProfileToStorage,
 } from './game/rules';
-import type { EndRunSnapshot, GameState, HudSnapshot, ProfileSaveData, TowerType } from './game/types';
+import type {
+  EndRunSnapshot,
+  GameState,
+  HudSnapshot,
+  ProfileSaveData,
+  SpecBranch,
+  TowerSkillRanks,
+  TowerType,
+} from './game/types';
 
 export default function App() {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -35,6 +47,11 @@ export default function App() {
   const gameStateRef = useRef<GameState>(gameState);
   gameStateRef.current = gameState;
 
+  const [skillTreeOpen, setSkillTreeOpen] = useState(false);
+  const skillTreeOpenRef = useRef(false);
+  skillTreeOpenRef.current = skillTreeOpen;
+  const pausedBySkillTreeRef = useRef(false);
+
   const [selectedMapId, setSelectedMapId] = useState<string>(MAPS[0].id);
   const [hud, setHud] = useState<HudSnapshot | null>(null);
   const hudRef = useRef<HudSnapshot | null>(null);
@@ -45,6 +62,11 @@ export default function App() {
     profileRef.current = next;
     setProfile(next);
     saveProfileToStorage(next);
+    engineRef.current?.syncProfileMeta(
+      next.unlockedLevelIndex,
+      next.skillTree,
+      next.masteryPoints
+    );
   }, []);
 
   const transitionGameState = useCallback((next: GameState) => {
@@ -53,6 +75,44 @@ export default function App() {
     setGameState(next);
   }, []);
 
+  const handleOpenSkillTree = useCallback(() => {
+    if (gameStateRef.current === 'playing') {
+      pausedBySkillTreeRef.current = true;
+      engineRef.current?.setGameState('paused');
+    } else {
+      pausedBySkillTreeRef.current = false;
+    }
+    setSkillTreeOpen(true);
+  }, []);
+
+  const handleCloseSkillTree = useCallback(() => {
+    setSkillTreeOpen(false);
+    if (pausedBySkillTreeRef.current && gameStateRef.current === 'playing') {
+      pausedBySkillTreeRef.current = false;
+      engineRef.current?.setGameState('playing');
+    }
+  }, []);
+
+  const handleBuyGlobalSkill = useCallback(
+    (skill: 'startingGoldRank' | 'bountyRank') => {
+      const next = purchaseGlobalSkill(profileRef.current, skill);
+      if (!next) return;
+      soundEngine.playUpgrade();
+      persistProfile(next);
+    },
+    [persistProfile]
+  );
+
+  const handleBuyTowerSkill = useCallback(
+    (towerType: TowerType, skill: keyof TowerSkillRanks) => {
+      const next = purchaseTowerSkill(profileRef.current, towerType, skill);
+      if (!next) return;
+      soundEngine.playUpgrade();
+      persistProfile(next);
+    },
+    [persistProfile]
+  );
+
   const handleStartNew = useCallback(
     (mapId: string) => {
       const engine = engineRef.current;
@@ -60,8 +120,15 @@ export default function App() {
       if (document.activeElement instanceof HTMLElement) {
         document.activeElement.blur();
       }
+      setSkillTreeOpen(false);
+      pausedBySkillTreeRef.current = false;
       setSelectedMapId(mapId);
       setEndSummary(null);
+      engine.syncProfileMeta(
+        profileRef.current.unlockedLevelIndex,
+        profileRef.current.skillTree,
+        profileRef.current.masteryPoints
+      );
       transitionGameState('playing');
       engine.startNewGame(mapId);
     },
@@ -75,8 +142,15 @@ export default function App() {
     if (document.activeElement instanceof HTMLElement) {
       document.activeElement.blur();
     }
+    setSkillTreeOpen(false);
+    pausedBySkillTreeRef.current = false;
     setSelectedMapId(saved.mapId);
     setEndSummary(null);
+    engine.syncProfileMeta(
+      profileRef.current.unlockedLevelIndex,
+      profileRef.current.skillTree,
+      profileRef.current.masteryPoints
+    );
     transitionGameState('playing');
     engine.restoreSavedRun(saved);
   }, [transitionGameState]);
@@ -85,7 +159,6 @@ export default function App() {
     const engine = engineRef.current;
     if (!engine) return;
     if (gameStateRef.current === 'playing') {
-      // Auto-save snapshot locally on pause
       const runState = engine.exportCurrentRunState();
       persistProfile({ ...profileRef.current, activeRun: runState });
       engine.setGameState('paused');
@@ -103,6 +176,7 @@ export default function App() {
       persistProfile({ ...profileRef.current, activeRun: runState });
       engine.setGameState('title');
     }
+    setSkillTreeOpen(false);
     setEndSummary(null);
     transitionGameState('title');
   }, [persistProfile, transitionGameState]);
@@ -112,6 +186,7 @@ export default function App() {
     if (engine) {
       engine.setGameState('title');
     }
+    setSkillTreeOpen(false);
     setEndSummary(null);
     transitionGameState('title');
   }, [transitionGameState]);
@@ -148,24 +223,29 @@ export default function App() {
         setHud(snapshot);
       },
       onWaveCleared: (mapId, mapIndex, clearedWave, runState) => {
-        const { updatedProfile, newlyUnlockedMapIndex } = computeProgressionAfterWaveClear(
-          profileRef.current,
-          mapId,
-          mapIndex,
-          clearedWave
-        );
+        const { updatedProfile, newlyUnlockedMapIndex, masteryReward } =
+          computeProgressionAfterWaveClear(profileRef.current, mapId, mapIndex, clearedWave);
         const withRun: ProfileSaveData = {
           ...updatedProfile,
           activeRun: runState,
         };
         persistProfile(withRun);
-        return { newlyUnlockedMapIndex };
+        return { newlyUnlockedMapIndex, masteryReward };
       },
       onKillsDelta: (delta) => {
         profileRef.current = {
           ...profileRef.current,
           totalKills: profileRef.current.totalKills + delta,
         };
+      },
+      onMasteryDelta: (delta) => {
+        const next: ProfileSaveData = {
+          ...profileRef.current,
+          masteryPoints: profileRef.current.masteryPoints + delta,
+        };
+        profileRef.current = next;
+        setProfile(next);
+        saveProfileToStorage(next);
       },
       onGameOver: (snapshot) => {
         const prevBest = profileRef.current.bestWaveByMap[snapshot.mapId] ?? 0;
@@ -185,6 +265,11 @@ export default function App() {
     });
 
     engineRef.current = engine;
+    engine.syncProfileMeta(
+      profileRef.current.unlockedLevelIndex,
+      profileRef.current.skillTree,
+      profileRef.current.masteryPoints
+    );
     engine.startLoop();
 
     const resizeObserver = new ResizeObserver(() => {
@@ -215,6 +300,14 @@ export default function App() {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.repeat) return;
       const key = e.key.toLowerCase();
+
+      if (skillTreeOpenRef.current) {
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          handleCloseSkillTree();
+        }
+        return;
+      }
 
       if (key === 'm') {
         handleToggleMute();
@@ -256,7 +349,9 @@ export default function App() {
       const num = parseInt(e.key, 10);
       if (num >= 1 && num <= TOWER_ORDER.length) {
         const type: TowerType = TOWER_ORDER[num - 1];
-        engineRef.current?.selectBuildType(type);
+        if (isTowerUnlocked(type, profileRef.current.unlockedLevelIndex)) {
+          engineRef.current?.selectBuildType(type);
+        }
         return;
       }
 
@@ -273,7 +368,7 @@ export default function App() {
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [handlePauseToggle, handleStartNew, handleToggleMute, selectedMapId]);
+  }, [handleCloseSkillTree, handlePauseToggle, handleStartNew, handleToggleMute, selectedMapId]);
 
   return (
     <div className="relative w-full h-full overflow-hidden bg-[#12161d]">
@@ -299,6 +394,7 @@ export default function App() {
           onSelectMap={setSelectedMapId}
           onStartNew={handleStartNew}
           onContinueRun={handleContinueRun}
+          onOpenSkillTree={handleOpenSkillTree}
           onToggleMute={handleToggleMute}
           onResetProgress={handleResetProgress}
         />
@@ -313,8 +409,9 @@ export default function App() {
           onCallWave={() => engineRef.current?.callNextWaveEarly()}
           onToggleSpeed={() => engineRef.current?.toggleSpeed()}
           onToggleMute={handleToggleMute}
+          onOpenSkillTree={handleOpenSkillTree}
           onPause={handlePauseToggle}
-          onUpgradeTower={() => engineRef.current?.upgradeSelectedTower()}
+          onUpgradeTower={(branch?: SpecBranch) => engineRef.current?.upgradeSelectedTower(branch)}
           onSellTower={() => engineRef.current?.sellSelectedTower()}
           onCyclePriority={() => engineRef.current?.cycleSelectedTowerPriority()}
           onCloseTowerInspector={() => engineRef.current?.cancelSelection()}
@@ -323,7 +420,7 @@ export default function App() {
         />
       )}
 
-      {gameState === 'paused' && hud && (
+      {gameState === 'paused' && hud && !skillTreeOpen && (
         <PauseModal
           mapName={hud.mapName}
           wave={hud.wave}
@@ -333,11 +430,21 @@ export default function App() {
         />
       )}
 
-      {gameState === 'gameover' && endSummary && (
+      {gameState === 'gameover' && endSummary && !skillTreeOpen && (
         <GameOverModal
           summary={endSummary}
           onRetry={() => handleStartNew(endSummary.mapId)}
+          onOpenSkillTree={handleOpenSkillTree}
           onReturnTitle={handleReturnTitleAfterGameOver}
+        />
+      )}
+
+      {skillTreeOpen && (
+        <SkillTreeModal
+          profile={profile}
+          onBuyGlobal={handleBuyGlobalSkill}
+          onBuyTowerSkill={handleBuyTowerSkill}
+          onClose={handleCloseSkillTree}
         />
       )}
     </div>

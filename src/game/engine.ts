@@ -5,13 +5,20 @@ import {
   TOWER_SPECS,
   buildFlowField,
   calculateDamageAfterArmor,
+  computeTowerStats,
+  createDefaultSkillTree,
   generateWavePlan,
+  getEffectiveBounty,
+  getEffectiveStartingGold,
   getEnemyScaledHp,
   getEnemyScaledSpeed,
   getObstaclePolygon,
+  getPendingSpecializationTier,
+  getTowerMaxInGameLevel,
   getTowerSellRefund,
   getTowerUpgradeCost,
   isPointWalkable,
+  isTowerUnlocked,
   sampleFlowField,
   type FlowField,
 } from './rules';
@@ -25,6 +32,8 @@ import type {
   MapDefinition,
   Projectile,
   SavedRunState,
+  SkillTreeState,
+  SpecBranch,
   TarPuddle,
   TargetPriority,
   TowerInstance,
@@ -71,17 +80,19 @@ export interface EngineCallbacks {
     mapIndex: number,
     clearedWave: number,
     runState: SavedRunState
-  ) => { newlyUnlockedMapIndex: number | null };
+  ) => { newlyUnlockedMapIndex: number | null; masteryReward: number };
   onGameOver: (snapshot: EndRunSnapshot) => void;
   onKillsDelta: (delta: number) => void;
+  onMasteryDelta: (delta: number) => void;
 }
 
 const PARTICLE_POOL_SIZE = 600;
 const FLOATING_TEXT_POOL_SIZE = 48;
-const VOLLEY_MAX_COOLDOWN = 24;
+const VOLLEY_MAX_COOLDOWN = 28;
 const VOLLEY_RADIUS = 115;
 const AUTO_WAVE_DELAY = 14;
 const HASH_CELL_SIZE = 36;
+const KILLS_PER_MASTERY_POINT = 20;
 
 export class TowerDefenseEngine {
   private canvas: HTMLCanvasElement;
@@ -105,13 +116,20 @@ export class TowerDefenseEngine {
   private canvasCssWidth = WORLD_WIDTH;
   private canvasCssHeight = WORLD_HEIGHT;
 
+  // Profile progression & skill tree state synced from App
+  private unlockedLevelIndex = 0;
+  private skillTree: SkillTreeState = createDefaultSkillTree();
+  private masteryPoints = 0;
+  private runMasteryEarned = 0;
+  private killMasteryRemainder = 0;
+
   // Simulation state
   private wave = 0;
   private currentWavePlan: WavePlan | null = null;
   private spawnTasks: ActiveSpawnTask[] = [];
   private waveActive = false;
   private nextWaveCountdown = 0;
-  private gold = 185;
+  private gold = 165;
   private lives = 20;
   private maxLives = 20;
   private kills = 0;
@@ -130,7 +148,11 @@ export class TowerDefenseEngine {
   private trauma = 0;
   private gateDamageFlash = 0;
   private defeatPendingTimer = 0;
-  private unlockedBanner: { unlockedMapIndex: number; unlockedMapName: string } | null = null;
+  private unlockedBanner: {
+    unlockedMapIndex: number;
+    unlockedMapName: string;
+    unlockedTowerName: string;
+  } | null = null;
   private unlockedBannerTimer = 0;
 
   // Pointer & selection state
@@ -293,6 +315,26 @@ export class TowerDefenseEngine {
     this.hudDirty = true;
   }
 
+  syncProfileMeta(
+    unlockedLevelIndex: number,
+    skillTree: SkillTreeState,
+    masteryPoints: number
+  ) {
+    this.unlockedLevelIndex = unlockedLevelIndex;
+    this.skillTree = skillTree;
+    this.masteryPoints = masteryPoints;
+    if (
+      this.selectedBuildType &&
+      !isTowerUnlocked(this.selectedBuildType, this.unlockedLevelIndex)
+    ) {
+      this.selectedBuildType = 'ballista';
+    }
+    this.hudDirty = true;
+    if (this.gameState === 'playing' || this.gameState === 'paused') {
+      this.emitHudSnapshot();
+    }
+  }
+
   startNewGame(mapId: string) {
     const map = getMapById(mapId);
     this.loadMapGeometry(map);
@@ -302,12 +344,14 @@ export class TowerDefenseEngine {
     this.currentWavePlan = null;
     this.spawnTasks = [];
     this.waveActive = false;
-    this.nextWaveCountdown = 6; // Gives player immediate calm window to build before Wave 1, or click Start Wave right away
-    this.gold = map.startingGold;
+    this.nextWaveCountdown = 6;
+    this.gold = getEffectiveStartingGold(map, this.skillTree);
     this.lives = map.startingLives;
     this.maxLives = map.startingLives;
     this.kills = 0;
     this.score = 0;
+    this.runMasteryEarned = 0;
+    this.killMasteryRemainder = 0;
     this.speedMultiplier = 1;
     this.volleyCooldown = 0;
     this.hitstopTimer = 0;
@@ -341,6 +385,8 @@ export class TowerDefenseEngine {
     this.maxLives = Math.max(saved.lives, saved.maxLives || map.startingLives);
     this.kills = Math.max(0, saved.kills);
     this.score = Math.max(0, saved.score);
+    this.runMasteryEarned = 0;
+    this.killMasteryRemainder = 0;
     this.speedMultiplier = 1;
     this.volleyCooldown = 0;
     this.hitstopTimer = 0;
@@ -362,7 +408,9 @@ export class TowerDefenseEngine {
         type: st.type,
         x: pad.x,
         y: pad.y,
-        level: st.level,
+        level: Math.max(1, Math.min(10, Math.floor(st.level))),
+        spec5: st.spec5 ?? null,
+        spec10: st.spec10 ?? null,
         priority: st.priority,
         angle: -Math.PI / 2,
         cooldown: 0,
@@ -392,6 +440,8 @@ export class TowerDefenseEngine {
         padId: t.padId,
         type: t.type,
         level: t.level,
+        spec5: t.spec5,
+        spec10: t.spec10,
         priority: t.priority,
         totalInvested: t.totalInvested,
         kills: t.kills,
@@ -689,6 +739,9 @@ export class TowerDefenseEngine {
   // --- User Actions & Controls ---
 
   selectBuildType(type: TowerType | null) {
+    if (type !== null && !isTowerUnlocked(type, this.unlockedLevelIndex)) {
+      return;
+    }
     this.selectedBuildType = this.selectedBuildType === type ? null : type;
     if (this.selectedBuildType) {
       this.selectedTowerId = null;
@@ -759,19 +812,53 @@ export class TowerDefenseEngine {
     this.emitHudSnapshot();
   }
 
-  upgradeSelectedTower() {
+  upgradeSelectedTower(chosenBranch?: SpecBranch) {
     if (!this.selectedTowerId) return;
     const tower = this.towers.find((t) => t.id === this.selectedTowerId);
     if (!tower) return;
-    const cost = getTowerUpgradeCost(tower.type, tower.level);
+    const maxLevel = getTowerMaxInGameLevel(tower.type, this.skillTree);
+    const cost = getTowerUpgradeCost(tower.type, tower.level, maxLevel);
     if (cost === null || this.gold < cost) return;
+
+    const pendingTier = getPendingSpecializationTier(tower.level, maxLevel);
+    if (pendingTier !== null && !chosenBranch) {
+      return;
+    }
 
     this.gold -= cost;
     tower.totalInvested += cost;
-    tower.level = (tower.level + 1) as 1 | 2 | 3;
+    tower.level += 1;
+
+    let callout = `Nivel ${tower.level}`;
+    if (pendingTier === 5 && chosenBranch) {
+      tower.spec5 = chosenBranch;
+      const specOpt = TOWER_SPECS[tower.type].tier5Specs[chosenBranch === 'A' ? 0 : 1];
+      callout = `${specOpt.name}!`;
+    } else if (pendingTier === 10 && chosenBranch) {
+      tower.spec10 = chosenBranch;
+      const specOpt = TOWER_SPECS[tower.type].tier10Specs[chosenBranch === 'A' ? 0 : 1];
+      callout = `${specOpt.name}!`;
+    }
+
     soundEngine.playUpgrade();
-    this.spawnBurst(tower.x, tower.y, 14, '#f5c451', 'spark', 120);
-    this.spawnFloatingText(tower.x, tower.y - 24, `Nivel ${tower.level}`, '#f5c451');
+    this.spawnBurst(
+      tower.x,
+      tower.y,
+      pendingTier ? 22 : 14,
+      pendingTier === 10 ? '#ff6b4a' : '#f5c451',
+      'spark',
+      pendingTier ? 150 : 120
+    );
+    if (pendingTier) {
+      this.spawnParticleRing(
+        tower.x,
+        tower.y,
+        56,
+        pendingTier === 10 ? '#ff7b3b' : '#f5c451',
+        0.45
+      );
+    }
+    this.spawnFloatingText(tower.x, tower.y - 24, callout, '#f5c451');
     this.hudDirty = true;
     this.emitHudSnapshot();
   }
@@ -871,6 +958,7 @@ export class TowerDefenseEngine {
 
   private tryBuildTowerOnPad(pad: BuildPad, type: TowerType) {
     if (this.towers.some((t) => t.padId === pad.id)) return;
+    if (!isTowerUnlocked(type, this.unlockedLevelIndex)) return;
     const spec = TOWER_SPECS[type];
     if (this.gold < spec.cost) {
       this.spawnFloatingText(pad.x, pad.y - 20, 'Oro insuficiente', '#e05a5a');
@@ -885,6 +973,8 @@ export class TowerDefenseEngine {
       x: pad.x,
       y: pad.y,
       level: 1,
+      spec5: null,
+      spec10: null,
       priority: 'first',
       angle: -Math.PI / 2,
       cooldown: 0.15,
@@ -908,8 +998,8 @@ export class TowerDefenseEngine {
     soundEngine.playWarHorn();
     this.trauma = Math.min(1, this.trauma + 0.35);
 
-    const arrowCount = 26;
-    const waveScaledDmg = Math.round(45 + this.wave * 11);
+    const arrowCount = 24;
+    const waveScaledDmg = Math.round(30 + this.wave * 7);
     for (let i = 0; i < arrowCount; i++) {
       const a = Math.random() * Math.PI * 2;
       const r = Math.sqrt(Math.random()) * VOLLEY_RADIUS;
@@ -922,6 +1012,7 @@ export class TowerDefenseEngine {
       this.projectiles.push({
         id: this.nextEntityId++,
         towerType: 'ballista',
+        sourceTowerId: null,
         x: startX,
         y: startY,
         vx: (destX - startX) / flightTime,
@@ -932,14 +1023,17 @@ export class TowerDefenseEngine {
         targetY: destY,
         targetId: null,
         damage: waveScaledDmg,
+        bossDamageMultiplier: 1,
         speed: 800,
         progress: 0,
         flightTime,
         elapsed: 0,
-        splashRadius: 34,
+        splashRadius: 32,
         slowFactor: 0,
         slowDuration: 0,
+        burnDps: 0,
         pierceLeft: 0,
+        knockbackForce: 0,
         hitIds: [],
         armorPiercing: true,
         isVolleyArrow: true,
@@ -1151,8 +1245,11 @@ export class TowerDefenseEngine {
           e.slowTimer = Math.max(e.slowTimer, 0.45);
           e.slowAmount = Math.max(e.slowAmount, puddle.slowFactor);
           if (puddle.burnDps > 0) {
-            e.burnTimer = Math.max(e.burnTimer, 0.5);
-            e.burnDps = Math.max(e.burnDps, puddle.burnDps);
+            const effBurn = puddle.armorPiercingBurn
+              ? puddle.burnDps
+              : puddle.burnDps * (1 - Math.min(0.6, e.armor * 0.65));
+            e.burnTimer = Math.max(e.burnTimer, 0.55);
+            e.burnDps = Math.max(e.burnDps, effBurn);
           }
         }
       }
@@ -1330,10 +1427,14 @@ export class TowerDefenseEngine {
         tower.cooldown -= dt;
       }
 
-      const spec = TOWER_SPECS[tower.type];
-      const lvlIdx = tower.level - 1;
-      const range = spec.range[lvlIdx];
-      const target = this.selectTowerTarget(tower, range);
+      const stats = computeTowerStats(
+        tower.type,
+        tower.level,
+        tower.spec5,
+        tower.spec10,
+        this.skillTree
+      );
+      const target = this.selectTowerTarget(tower, stats.range);
 
       if (!target) continue;
 
@@ -1345,7 +1446,7 @@ export class TowerDefenseEngine {
       tower.angle += diff * Math.min(1, dt * 14);
 
       if (tower.cooldown <= 0) {
-        tower.cooldown = 1 / spec.fireRate[lvlIdx];
+        tower.cooldown = 1 / stats.fireRate;
         tower.recoil = 1;
         this.fireTower(tower, target);
       }
@@ -1382,27 +1483,34 @@ export class TowerDefenseEngine {
   }
 
   private fireTower(tower: TowerInstance, target: EnemyInstance) {
-    const spec = TOWER_SPECS[tower.type];
-    const lvlIdx = tower.level - 1;
-    const damage = spec.damage[lvlIdx];
+    const stats = computeTowerStats(
+      tower.type,
+      tower.level,
+      tower.spec5,
+      tower.spec10,
+      this.skillTree
+    );
 
     if (tower.type === 'brazier') {
-      // Radial flame ring damages and ignites all nearby packed orcs!
-      const range = spec.range[lvlIdx];
       tower.pulseTimer = 1;
       soundEngine.playFirePulse();
-      this.spawnParticleRing(tower.x, tower.y, range, '#f5a623', 0.34);
+      this.spawnParticleRing(tower.x, tower.y, stats.range, '#f5a623', 0.34);
       this.spawnBurst(tower.x, tower.y, 14, '#ffae42', 'ember', 135);
 
+      const burnDuration = tower.level >= 5 && tower.spec5 === 'B' ? 3.4 : 2.3;
       let killsHere = 0;
       for (const e of this.enemies) {
         if (e.dying) continue;
         const dx = e.x - tower.x;
         const dy = e.y - tower.y;
-        if (dx * dx + dy * dy <= (range + e.radius) * (range + e.radius)) {
-          const dealt = calculateDamageAfterArmor(damage, e.armor, true);
-          e.burnTimer = Math.max(e.burnTimer, 2.2);
-          e.burnDps = Math.max(e.burnDps, 8 + tower.level * 5);
+        if (dx * dx + dy * dy <= (stats.range + e.radius) * (stats.range + e.radius)) {
+          const dealt = calculateDamageAfterArmor(stats.damage, e.armor, stats.armorPiercing);
+          e.burnTimer = Math.max(e.burnTimer, burnDuration);
+          e.burnDps = Math.max(e.burnDps, stats.burnDps);
+          if (stats.impactSlowFactor > 0) {
+            e.slowTimer = Math.max(e.slowTimer, 1.8);
+            e.slowAmount = Math.max(e.slowAmount, stats.impactSlowFactor);
+          }
           if (this.damageEnemy(e, dealt, tower)) {
             killsHere += 1;
           }
@@ -1424,32 +1532,41 @@ export class TowerDefenseEngine {
 
     if (tower.type === 'ballista') {
       soundEngine.playBowShot();
-      const bolts = tower.level === 3 ? [-0.07, 0.07] : [0];
+      const bolts =
+        stats.multiShot >= 3
+          ? [-0.11, 0, 0.11]
+          : stats.multiShot === 2
+          ? [-0.065, 0.065]
+          : [0];
       for (const offset of bolts) {
         const ang = Math.atan2(ny, nx) + offset;
         this.projectiles.push({
           id: this.nextEntityId++,
           towerType: 'ballista',
+          sourceTowerId: tower.id,
           x: tower.x + Math.cos(ang) * 18,
           y: tower.y + Math.sin(ang) * 18,
-          vx: Math.cos(ang) * 620,
-          vy: Math.sin(ang) * 620,
+          vx: Math.cos(ang) * 630,
+          vy: Math.sin(ang) * 630,
           startX: tower.x,
           startY: tower.y,
           targetX: tx,
           targetY: ty,
           targetId: target.id,
-          damage: tower.level === 3 ? Math.round(damage * 0.65) : damage,
-          speed: 620,
+          damage: stats.damage,
+          bossDamageMultiplier: stats.bossDamageMultiplier,
+          speed: 630,
           progress: 0,
-          flightTime: dist / 620,
+          flightTime: dist / 630,
           elapsed: 0,
           splashRadius: 0,
           slowFactor: 0,
           slowDuration: 0,
+          burnDps: 0,
           pierceLeft: 0,
+          knockbackForce: 0,
           hitIds: [],
-          armorPiercing: false,
+          armorPiercing: stats.armorPiercing,
         });
       }
     } else if (tower.type === 'catapult') {
@@ -1458,6 +1575,7 @@ export class TowerDefenseEngine {
       this.projectiles.push({
         id: this.nextEntityId++,
         towerType: 'catapult',
+        sourceTowerId: tower.id,
         x: tower.x,
         y: tower.y,
         vx: (tx - tower.x) / flightTime,
@@ -1467,17 +1585,21 @@ export class TowerDefenseEngine {
         targetX: tx,
         targetY: ty,
         targetId: null,
-        damage,
+        damage: stats.damage,
+        bossDamageMultiplier: 1,
         speed: 390,
         progress: 0,
         flightTime,
         elapsed: 0,
-        splashRadius: spec.splashRadius![lvlIdx],
-        slowFactor: 0,
-        slowDuration: 0,
+        splashRadius: stats.splashRadius,
+        slowFactor: stats.impactSlowFactor,
+        slowDuration: stats.impactSlowFactor > 0 ? 2.1 : 0,
+        burnDps: stats.burnDps,
         pierceLeft: 0,
+        knockbackForce: 0,
         hitIds: [],
         armorPiercing: false,
+        shrapnel: tower.level >= 10 && tower.spec10 === 'A',
       });
     } else if (tower.type === 'tar') {
       soundEngine.playBowShot();
@@ -1485,6 +1607,7 @@ export class TowerDefenseEngine {
       this.projectiles.push({
         id: this.nextEntityId++,
         towerType: 'tar',
+        sourceTowerId: tower.id,
         x: tower.x,
         y: tower.y,
         vx: (tx - tower.x) / flightTime,
@@ -1494,17 +1617,20 @@ export class TowerDefenseEngine {
         targetX: tx,
         targetY: ty,
         targetId: null,
-        damage,
+        damage: stats.damage,
+        bossDamageMultiplier: 1,
         speed: 430,
         progress: 0,
         flightTime,
         elapsed: 0,
-        splashRadius: spec.splashRadius![lvlIdx],
-        slowFactor: spec.slowFactor![lvlIdx],
-        slowDuration: spec.slowDuration ?? 3.4,
+        splashRadius: stats.splashRadius,
+        slowFactor: stats.slowFactor,
+        slowDuration: stats.slowDuration,
+        burnDps: stats.burnDps,
         pierceLeft: 0,
+        knockbackForce: 0,
         hitIds: [],
-        armorPiercing: true,
+        armorPiercing: stats.armorPiercing,
       });
     } else if (tower.type === 'cannon') {
       soundEngine.playHeavyBlast();
@@ -1512,6 +1638,7 @@ export class TowerDefenseEngine {
       this.projectiles.push({
         id: this.nextEntityId++,
         towerType: 'cannon',
+        sourceTowerId: tower.id,
         x: tower.x + nx * 18,
         y: tower.y + ny * 18,
         vx: nx * 560,
@@ -1521,19 +1648,30 @@ export class TowerDefenseEngine {
         targetX: tx,
         targetY: ty,
         targetId: null,
-        damage,
+        damage: stats.damage,
+        bossDamageMultiplier: 1,
         speed: 560,
         progress: 0,
         flightTime: 0.72,
         elapsed: 0,
-        splashRadius: 24,
+        splashRadius: stats.splashRadius,
         slowFactor: 0,
         slowDuration: 0,
-        pierceLeft: spec.pierceCount![lvlIdx],
+        burnDps: 0,
+        pierceLeft: stats.pierceCount,
+        knockbackForce: stats.knockbackForce,
         hitIds: [],
-        armorPiercing: true,
+        armorPiercing: stats.armorPiercing,
       });
     }
+  }
+
+  private getTowerById(id: string | null): TowerInstance | null {
+    if (!id) return null;
+    for (const t of this.towers) {
+      if (t.id === id) return t;
+    }
+    return null;
   }
 
   private updateProjectiles(dt: number) {
@@ -1570,6 +1708,7 @@ export class TowerDefenseEngine {
         continue;
       }
 
+      const sourceTower = this.getTowerById(p.sourceTowerId);
       let consumed = false;
       for (const e of this.enemies) {
         if (e.dying || p.hitIds.includes(e.id)) continue;
@@ -1578,22 +1717,46 @@ export class TowerDefenseEngine {
         const hitR = e.radius + (p.towerType === 'cannon' ? 9 : 6);
         if (dx * dx + dy * dy <= hitR * hitR) {
           p.hitIds.push(e.id);
-          const dealt = calculateDamageAfterArmor(p.damage, e.armor, p.armorPiercing);
-          const killed = this.damageEnemy(e, dealt, null);
+          const isHeavyTarget =
+            e.isBoss || e.archetype === 'orc_brute' || e.archetype === 'orc_shield';
+          const rawDmg = isHeavyTarget ? p.damage * p.bossDamageMultiplier : p.damage;
+          const dealt = calculateDamageAfterArmor(rawDmg, e.armor, p.armorPiercing);
+          const killed = this.damageEnemy(e, dealt, sourceTower);
           if (killed) killDelta += 1;
 
           // Knockback impulse for heavy cannon
-          if (p.towerType === 'cannon' && !e.isBoss) {
+          if (p.towerType === 'cannon' && !e.isBoss && p.knockbackForce > 0) {
             const len = Math.hypot(p.vx, p.vy) || 1;
-            e.vx += (p.vx / len) * 90;
-            e.vy += (p.vy / len) * 90;
+            e.vx += (p.vx / len) * p.knockbackForce;
+            e.vy += (p.vy / len) * p.knockbackForce;
+          }
+
+          // Cannon Tier 10 Branch B: Demolition Explosion splash on impact
+          if (p.towerType === 'cannon' && p.splashRadius > 0) {
+            this.spawnParticleRing(p.x, p.y, p.splashRadius, '#e8483c', 0.28);
+            this.spawnBurst(p.x, p.y, 12, '#ff8e3c', 'ember', 135);
+            for (const other of this.enemies) {
+              if (other.dying || other.id === e.id) continue;
+              const sdx = other.x - p.x;
+              const sdy = other.y - p.y;
+              if (sdx * sdx + sdy * sdy <= (p.splashRadius + other.radius) ** 2) {
+                const splashDmg = calculateDamageAfterArmor(
+                  p.damage * 0.55,
+                  other.armor,
+                  p.armorPiercing
+                );
+                if (this.damageEnemy(other, splashDmg, sourceTower)) {
+                  killDelta += 1;
+                }
+              }
+            }
           }
 
           this.spawnBurst(p.x, p.y, p.towerType === 'cannon' ? 8 : 4, '#ffd285', 'spark', 90);
 
           if (p.pierceLeft > 0) {
             p.pierceLeft -= 1;
-            p.damage = Math.round(p.damage * 0.88);
+            p.damage = Math.round(p.damage * 0.86);
           } else {
             consumed = true;
             break;
@@ -1613,6 +1776,7 @@ export class TowerDefenseEngine {
 
   private resolveAreaImpact(p: Projectile): number {
     let killsHere = 0;
+    const sourceTower = this.getTowerById(p.sourceTowerId);
 
     if (p.towerType === 'tar') {
       this.tarPuddles.push({
@@ -1622,13 +1786,14 @@ export class TowerDefenseEngine {
         life: p.slowDuration,
         maxLife: p.slowDuration,
         slowFactor: p.slowFactor,
-        burnDps: Math.round(p.damage * 0.45),
+        burnDps: p.burnDps,
+        armorPiercingBurn: p.armorPiercing,
       });
       this.spawnBurst(p.targetX, p.targetY, 10, '#202630', 'dot', 70);
     } else if (p.towerType === 'catapult') {
-      this.trauma = Math.min(1, this.trauma + 0.16);
+      this.trauma = Math.min(1, this.trauma + 0.14);
       this.spawnParticleRing(p.targetX, p.targetY, p.splashRadius, '#f59e3d', 0.34);
-      this.spawnBurst(p.targetX, p.targetY, 18, '#ffae42', 'ember', 155);
+      this.spawnBurst(p.targetX, p.targetY, 16, '#ffae42', 'ember', 145);
       this.spawnBurst(p.targetX, p.targetY, 10, '#4a5364', 'dot', 110);
     } else if (p.isVolleyArrow) {
       this.spawnBurst(p.targetX, p.targetY, 4, '#f5a623', 'spark', 75);
@@ -1641,10 +1806,39 @@ export class TowerDefenseEngine {
       const dy = e.y - p.targetY;
       const dist = Math.hypot(dx, dy);
       if (dist <= r + e.radius) {
-        const falloff = p.towerType === 'catapult' ? 1 - (dist / (r + e.radius)) * 0.35 : 1;
+        const falloff = p.towerType === 'catapult' ? 1 - (dist / (r + e.radius)) * 0.38 : 1;
         const dealt = calculateDamageAfterArmor(p.damage * falloff, e.armor, p.armorPiercing);
-        if (this.damageEnemy(e, dealt, null)) {
+        if (p.burnDps > 0 && p.towerType === 'catapult') {
+          e.burnTimer = Math.max(e.burnTimer, 3.0);
+          e.burnDps = Math.max(e.burnDps, p.burnDps);
+        }
+        if (p.slowFactor > 0 && p.towerType === 'catapult') {
+          e.slowTimer = Math.max(e.slowTimer, p.slowDuration || 2.0);
+          e.slowAmount = Math.max(e.slowAmount, p.slowFactor);
+        }
+        if (this.damageEnemy(e, dealt, sourceTower)) {
           killsHere += 1;
+        }
+      }
+    }
+
+    // Catapult Tier 10 Branch A: secondary shrapnel mini-blasts
+    if (p.shrapnel) {
+      for (let s = 0; s < 3; s++) {
+        const ang = (s / 3) * Math.PI * 2 + Math.random() * 0.6;
+        const sx = p.targetX + Math.cos(ang) * (r * 0.65);
+        const sy = p.targetY + Math.sin(ang) * (r * 0.65);
+        this.spawnParticleRing(sx, sy, 34, '#ffae42', 0.25);
+        for (const e of this.enemies) {
+          if (e.dying) continue;
+          const dx = e.x - sx;
+          const dy = e.y - sy;
+          if (dx * dx + dy * dy <= (34 + e.radius) ** 2) {
+            const subDmg = calculateDamageAfterArmor(p.damage * 0.42, e.armor, false);
+            if (this.damageEnemy(e, subDmg, sourceTower)) {
+              killsHere += 1;
+            }
+          }
         }
       }
     }
@@ -1667,10 +1861,21 @@ export class TowerDefenseEngine {
     enemy.deathTimer = 0.34;
     enemy.deathAngle = enemy.angle + (Math.random() - 0.5) * 1.4;
 
-    this.gold += enemy.bounty;
+    const effectiveBounty = getEffectiveBounty(enemy.bounty, this.skillTree);
+    this.gold += effectiveBounty;
     this.kills += 1;
-    this.score += enemy.bounty * 12;
+    this.score += effectiveBounty * 12;
     if (sourceTower) sourceTower.kills += 1;
+
+    this.killMasteryRemainder += 1;
+    if (this.killMasteryRemainder >= KILLS_PER_MASTERY_POINT) {
+      const gained = Math.floor(this.killMasteryRemainder / KILLS_PER_MASTERY_POINT);
+      this.killMasteryRemainder %= KILLS_PER_MASTERY_POINT;
+      this.masteryPoints += gained;
+      this.runMasteryEarned += gained;
+      this.callbacks.onMasteryDelta(gained);
+      this.spawnFloatingText(enemy.x, enemy.y - 32, `+${gained} PM`, '#a78bfa');
+    }
 
     const isHeavy = enemy.archetype === 'orc_brute' || Boolean(enemy.isBoss);
     soundEngine.playEnemyKill(isHeavy);
@@ -1688,11 +1893,11 @@ export class TowerDefenseEngine {
       this.hitstopTimer = 0.06;
       this.trauma = Math.min(1, this.trauma + 0.55);
       this.spawnParticleRing(enemy.x, enemy.y, 92, '#f5c451', 0.52);
-      this.spawnFloatingText(enemy.x, enemy.y - 26, `+${enemy.bounty} Oro`, '#f5c451');
+      this.spawnFloatingText(enemy.x, enemy.y - 26, `+${effectiveBounty} Oro`, '#f5c451');
     } else if (isHeavy) {
       this.hitstopTimer = Math.max(this.hitstopTimer, 0.028);
       this.trauma = Math.min(1, this.trauma + 0.14);
-      this.spawnFloatingText(enemy.x, enemy.y - 18, `+${enemy.bounty}`, '#e8c468');
+      this.spawnFloatingText(enemy.x, enemy.y - 18, `+${effectiveBounty}`, '#e8c468');
     }
 
     this.hudDirty = true;
@@ -1700,30 +1905,35 @@ export class TowerDefenseEngine {
 
   private handleWaveCleared() {
     this.waveActive = false;
-    const bonus = this.currentWavePlan?.clearBonus ?? 35;
+    const bonus = this.currentWavePlan?.clearBonus ?? 30;
     this.gold += bonus;
     this.score += bonus * 10;
     this.nextWaveCountdown = AUTO_WAVE_DELAY;
-
-    this.spawnFloatingText(
-      WORLD_WIDTH * 0.5,
-      WORLD_HEIGHT * 0.42,
-      `Oleada ${this.wave} Superada · +${bonus} Oro`,
-      '#f5c451'
-    );
 
     const saved = this.exportCurrentRunState();
     saved.wave = this.wave;
     const res = this.callbacks.onWaveCleared(this.map.id, this.map.index, this.wave, saved);
 
+    this.runMasteryEarned += res.masteryReward;
+    this.masteryPoints += res.masteryReward;
+
+    this.spawnFloatingText(
+      WORLD_WIDTH * 0.5,
+      WORLD_HEIGHT * 0.42,
+      `Oleada ${this.wave} Superada · +${bonus} Oro · +${res.masteryReward} PM`,
+      '#f5c451'
+    );
+
     if (res.newlyUnlockedMapIndex !== null) {
+      this.unlockedLevelIndex = Math.max(this.unlockedLevelIndex, res.newlyUnlockedMapIndex);
       const unlockedMap = MAPS[res.newlyUnlockedMapIndex];
       if (unlockedMap) {
         this.unlockedBanner = {
           unlockedMapIndex: unlockedMap.index,
           unlockedMapName: unlockedMap.name,
+          unlockedTowerName: TOWER_SPECS[unlockedMap.unlocksTower].name,
         };
-        this.unlockedBannerTimer = 9;
+        this.unlockedBannerTimer = 10;
         soundEngine.playUnlockFanfare();
       }
     }
@@ -1742,6 +1952,7 @@ export class TowerDefenseEngine {
       bestWave: reachedWave,
       kills: this.kills,
       score: Math.round(this.score),
+      masteryEarned: this.runMasteryEarned,
       unlockedNextLevel: reachedWave >= this.map.unlockWaveTarget,
     });
   }
@@ -1979,7 +2190,13 @@ export class TowerDefenseEngine {
 
       // Show exact preview range circle when hovering a pad with a build tool selected
       if (isHovered && this.selectedBuildType) {
-        const range = TOWER_SPECS[this.selectedBuildType].range[0];
+        const range = computeTowerStats(
+          this.selectedBuildType,
+          1,
+          null,
+          null,
+          this.skillTree
+        ).range;
         ctx.save();
         ctx.beginPath();
         ctx.arc(pad.x, pad.y, range, 0, Math.PI * 2);
@@ -2168,14 +2385,19 @@ export class TowerDefenseEngine {
 
   private renderTowers(ctx: CanvasRenderingContext2D) {
     for (const tower of this.towers) {
-      const spec = TOWER_SPECS[tower.type];
       const isSelected = tower.id === this.selectedTowerId;
+      const stats = computeTowerStats(
+        tower.type,
+        tower.level,
+        tower.spec5,
+        tower.spec10,
+        this.skillTree
+      );
 
       if (isSelected) {
-        const range = spec.range[tower.level - 1];
         ctx.save();
         ctx.beginPath();
-        ctx.arc(tower.x, tower.y, range, 0, Math.PI * 2);
+        ctx.arc(tower.x, tower.y, stats.range, 0, Math.PI * 2);
         ctx.fillStyle = 'rgba(245, 166, 35, 0.08)';
         ctx.fill();
         ctx.strokeStyle = 'rgba(245, 166, 35, 0.65)';
@@ -2194,23 +2416,20 @@ export class TowerDefenseEngine {
       ctx.roundRect(-21, -18, 42, 42, 8);
       ctx.fill();
 
-      // Octagonal medieval stone plinth
+      // Octagonal medieval stone plinth (gilded border at Lv 5+, crimson-gold at Lv 10)
       ctx.fillStyle = isSelected ? '#454f61' : '#333b4a';
-      ctx.strokeStyle = isSelected ? '#f5a623' : '#0a0d12';
-      ctx.lineWidth = isSelected ? 3 : 2.8;
+      ctx.strokeStyle = isSelected
+        ? '#f5a623'
+        : tower.level >= 10
+        ? '#ff6b4a'
+        : tower.level >= 5
+        ? '#e5b24c'
+        : '#0a0d12';
+      ctx.lineWidth = isSelected || tower.level >= 5 ? 3 : 2.8;
       ctx.beginPath();
       ctx.roundRect(-20, -20, 40, 40, 8);
       ctx.fill();
       ctx.stroke();
-
-      // Tier chevrons/studs along plinth edge
-      ctx.fillStyle = '#f5c451';
-      for (let s = 0; s < tower.level; s++) {
-        const sx = -8 + s * 8 - (tower.level - 1) * 4 + 8;
-        ctx.beginPath();
-        ctx.arc(sx - 4, 14, 2.4, 0, Math.PI * 2);
-        ctx.fill();
-      }
 
       // Rotating turret assembly
       const recoilShift = -tower.recoil * 4.5;
@@ -2354,6 +2573,23 @@ export class TowerDefenseEngine {
       }
 
       ctx.restore();
+
+      // Crisp numeric level badge on bottom-right corner of the plinth (supports 1..10)
+      ctx.fillStyle = tower.level >= 10 ? '#5c1f1a' : tower.level >= 5 ? '#473314' : '#11161f';
+      ctx.strokeStyle =
+        tower.level >= 10 ? '#ff7b3b' : tower.level >= 5 ? '#f5c451' : '#586780';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.roundRect(7, 7, 16, 14, 4);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = tower.level >= 5 ? '#ffe194' : '#eef1f6';
+      ctx.font = '700 9.5px "JetBrains Mono", monospace';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(String(tower.level), 15, 14.5);
+
       ctx.restore();
     }
   }
@@ -2570,21 +2806,25 @@ export class TowerDefenseEngine {
     if (this.selectedTowerId) {
       const t = this.towers.find((item) => item.id === this.selectedTowerId);
       if (t) {
-        const spec = TOWER_SPECS[t.type];
-        const lvlIdx = t.level - 1;
+        const maxLevel = getTowerMaxInGameLevel(t.type, this.skillTree);
+        const stats = computeTowerStats(t.type, t.level, t.spec5, t.spec10, this.skillTree);
         const screenPos = this.worldToScreen(t.x, t.y);
         selectedTowerInfo = {
           id: t.id,
           padId: t.padId,
           type: t.type,
           level: t.level,
+          maxLevel,
+          spec5: t.spec5,
+          spec10: t.spec10,
+          pendingSpecTier: getPendingSpecializationTier(t.level, maxLevel),
           priority: t.priority,
           kills: t.kills,
-          upgradeCost: getTowerUpgradeCost(t.type, t.level),
+          upgradeCost: getTowerUpgradeCost(t.type, t.level, maxLevel),
           sellRefund: getTowerSellRefund(t.totalInvested),
-          damage: spec.damage[lvlIdx],
-          range: spec.range[lvlIdx],
-          fireRate: spec.fireRate[lvlIdx],
+          damage: stats.damage,
+          range: stats.range,
+          fireRate: stats.fireRate,
           screenX: screenPos.x,
           screenY: screenPos.y,
         };
@@ -2603,6 +2843,7 @@ export class TowerDefenseEngine {
       enemiesAlive: this.getAliveEnemyCount(),
       enemiesPending: this.getPendingSpawnCount(),
       gold: Math.round(this.gold),
+      masteryPoints: this.masteryPoints,
       lives: Math.round(this.lives),
       maxLives: this.maxLives,
       kills: this.kills,
@@ -2612,6 +2853,7 @@ export class TowerDefenseEngine {
       volleyMaxCooldown: VOLLEY_MAX_COOLDOWN,
       selectedBuildType: this.selectedBuildType,
       volleyAiming: this.volleyAiming,
+      unlockedLevelIndex: this.unlockedLevelIndex,
       selectedTower: selectedTowerInfo,
       nextLevelUnlockedJustNow: this.unlockedBanner,
     });

@@ -1,6 +1,6 @@
-import { FastForward, Pause, Play, Volume2, VolumeX, X } from 'lucide-react';
-import { TOWER_ORDER, TOWER_SPECS } from '../game/rules';
-import type { HudSnapshot, TargetPriority, TowerType } from '../game/types';
+import { FastForward, Lock, Pause, Play, Sparkles, Volume2, VolumeX, X, Zap } from 'lucide-react';
+import { TOWER_ORDER, TOWER_SPECS, isTowerUnlocked } from '../game/rules';
+import type { HudSnapshot, SpecBranch, TargetPriority, TowerType } from '../game/types';
 import { GateShieldIcon, GoldCoinIcon, OrcSkullIcon, TowerIconSvg, VolleyIcon } from './Icons';
 
 interface GameHudProps {
@@ -11,8 +11,9 @@ interface GameHudProps {
   onCallWave: () => void;
   onToggleSpeed: () => void;
   onToggleMute: () => void;
+  onOpenSkillTree: () => void;
   onPause: () => void;
-  onUpgradeTower: () => void;
+  onUpgradeTower: (branch?: SpecBranch) => void;
   onSellTower: () => void;
   onCyclePriority: () => void;
   onCloseTowerInspector: () => void;
@@ -34,6 +35,7 @@ export function GameHud({
   onCallWave,
   onToggleSpeed,
   onToggleMute,
+  onOpenSkillTree,
   onPause,
   onUpgradeTower,
   onSellTower,
@@ -46,12 +48,33 @@ export function GameHud({
   const volleyReady = hud.volleyCooldown <= 0.05;
   const endlessReached = hud.wave >= hud.unlockWaveTarget;
 
+  const selectedTower = hud.selectedTower;
+  const selectedSpec = selectedTower ? TOWER_SPECS[selectedTower.type] : null;
+  const specOptions =
+    selectedTower && selectedSpec && selectedTower.pendingSpecTier
+      ? selectedTower.pendingSpecTier === 5
+        ? selectedSpec.tier5Specs
+        : selectedSpec.tier10Specs
+      : null;
+
+  const chosenSpec5 =
+    selectedTower && selectedSpec && selectedTower.spec5
+      ? selectedSpec.tier5Specs[selectedTower.spec5 === 'A' ? 0 : 1]
+      : null;
+  const chosenSpec10 =
+    selectedTower && selectedSpec && selectedTower.spec10
+      ? selectedSpec.tier10Specs[selectedTower.spec10 === 'A' ? 0 : 1]
+      : null;
+
+  const inspectorWidth = specOptions ? 286 : 254;
+  const inspectorHeight = specOptions ? 360 : 275;
+
   return (
     <div className="fixed inset-0 z-10 pointer-events-none flex flex-col justify-between">
       {/* Top Perimeter Status Strip */}
       <div className="flex items-start justify-between gap-3 px-3 sm:px-4 pt-2.5">
         {/* Left & Center Resource Cluster */}
-        <div className="pointer-events-auto flex flex-wrap items-center gap-3 sm:gap-5 px-3.5 py-2 rounded-lg bg-[#161b24]/95 border border-[#343f52] shadow-[0_6px_18px_rgba(0,0,0,0.45)]">
+        <div className="pointer-events-auto flex flex-wrap items-center gap-3 sm:gap-4 px-3.5 py-2 rounded-lg bg-[#161b24]/95 border border-[#343f52] shadow-[0_6px_18px_rgba(0,0,0,0.45)]">
           {/* Citadel Gate HP */}
           <div className="flex items-center gap-2" aria-label="Integridad de la puerta">
             <GateShieldIcon className="w-5 h-5 shrink-0" />
@@ -84,6 +107,24 @@ export function GameHud({
                 className="font-mono-num text-base font-bold text-[#f5c451]"
               >
                 {hud.gold}
+              </div>
+            </div>
+          </div>
+
+          <div className="h-6 w-px bg-[#2e3849]" aria-hidden="true" />
+
+          {/* Mastery Points */}
+          <div className="flex items-center gap-1.5" aria-label="Puntos de maestría">
+            <Zap className="w-4 h-4 text-[#c4a7ff] shrink-0" />
+            <div className="leading-none">
+              <div className="text-[10px] font-semibold uppercase tracking-wider text-[#a99bc9]">
+                PM
+              </div>
+              <div
+                data-testid="hud-pm"
+                className="font-mono-num text-base font-bold text-[#e5d8ff]"
+              >
+                {hud.masteryPoints}
               </div>
             </div>
           </div>
@@ -124,6 +165,20 @@ export function GameHud({
 
         {/* Top-Right Compact Utility Controls */}
         <div className="pointer-events-auto flex items-center gap-1.5">
+          <button
+            type="button"
+            tabIndex={-1}
+            onClick={(e) => {
+              e.currentTarget.blur();
+              onOpenSkillTree();
+            }}
+            aria-label="Abrir árbol de habilidades"
+            className="h-10 px-3 rounded-lg bg-[#211d32]/95 border border-[#5f4d8a] hover:border-[#c4a7ff] text-[#e5d8ff] text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer"
+          >
+            <Sparkles className="w-3.5 h-3.5 text-[#c4a7ff]" />
+            <span className="hidden sm:inline">Habilidades</span>
+          </button>
+
           <button
             type="button"
             tabIndex={-1}
@@ -170,16 +225,16 @@ export function GameHud({
         </div>
       </div>
 
-      {/* Wave 15 Level Unlocked Celebratory Non-Blocking Banner */}
+      {/* Wave 15 Level & Tower Unlocked Celebratory Non-Blocking Banner */}
       {hud.nextLevelUnlockedJustNow && (
-        <div className="pointer-events-auto mx-auto mt-2 px-4 py-3 rounded-lg bg-[#1b212d]/95 border-2 border-[#f5a623] shadow-[0_10px_30px_rgba(0,0,0,0.6)] flex flex-wrap items-center gap-4 max-w-xl">
+        <div className="pointer-events-auto mx-auto mt-2 px-4 py-3 rounded-lg bg-[#1b212d]/95 border-2 border-[#f5a623] shadow-[0_10px_30px_rgba(0,0,0,0.6)] flex flex-wrap items-center gap-4 max-w-2xl">
           <div>
             <div className="font-display text-sm font-bold text-[#f5c451]">
-              ¡Fortaleza Desbloqueada! (Oleada 15)
+              ¡Fortaleza y Torreta Desbloqueadas! (Oleada 15)
             </div>
             <div className="text-xs text-[#d6dfee]">
-              Has desbloqueado <strong className="text-white">{hud.nextLevelUnlockedJustNow.unlockedMapName}</strong>.
-              Puedes seguir aquí en modo infinito o avanzar ahora.
+              Desbloqueaste <strong className="text-white">{hud.nextLevelUnlockedJustNow.unlockedMapName}</strong>{' '}
+              y la torreta <strong className="text-[#f5c451]">{hud.nextLevelUnlockedJustNow.unlockedTowerName}</strong>.
             </div>
           </div>
           <div className="flex items-center gap-2 ml-auto">
@@ -202,21 +257,26 @@ export function GameHud({
       )}
 
       {/* Contextual Floating Tower Inspector */}
-      {hud.selectedTower && (
+      {selectedTower && selectedSpec && (
         <div
-          className="pointer-events-auto fixed z-20 w-[248px] rounded-lg bg-[#171c26]/98 border border-[#4a576e] shadow-[0_12px_28px_rgba(0,0,0,0.65)] p-3"
+          data-testid="tower-inspector"
+          className="pointer-events-auto fixed z-20 rounded-lg bg-[#171c26]/98 border border-[#4a576e] shadow-[0_12px_28px_rgba(0,0,0,0.68)] p-3"
           style={{
-            left: `${Math.max(12, Math.min(window.innerWidth - 264, hud.selectedTower.screenX + 26))}px`,
-            top: `${Math.max(66, Math.min(window.innerHeight - 255, hud.selectedTower.screenY - 90))}px`,
+            width: `${inspectorWidth}px`,
+            left: `${Math.max(12, Math.min(window.innerWidth - inspectorWidth - 16, selectedTower.screenX + 26))}px`,
+            top: `${Math.max(66, Math.min(window.innerHeight - inspectorHeight, selectedTower.screenY - 96))}px`,
           }}
         >
           <div className="flex items-center justify-between gap-2 mb-2">
             <div>
               <div className="font-display text-sm font-bold text-[#eef1f6]">
-                {TOWER_SPECS[hud.selectedTower.type].name}
+                {selectedSpec.name}
               </div>
-              <div className="text-[11px] font-mono-num text-[#f5c451]">
-                Nivel {hud.selectedTower.level}/3 · {hud.selectedTower.kills} bajas
+              <div
+                data-testid="inspector-level"
+                className="text-[11px] font-mono-num text-[#f5c451]"
+              >
+                Nivel {selectedTower.level}/{selectedTower.maxLevel} · {selectedTower.kills} bajas
               </div>
             </div>
             <button
@@ -229,23 +289,45 @@ export function GameHud({
             </button>
           </div>
 
+          {/* Active Specialization Badges */}
+          {(chosenSpec5 || chosenSpec10) && (
+            <div className="flex flex-wrap gap-1.5 mb-2">
+              {chosenSpec5 && (
+                <span
+                  data-testid="active-spec-5"
+                  className="px-2 py-0.5 rounded bg-[#2a2315] border border-[#b6862e] text-[10px] font-semibold text-[#ffe094]"
+                >
+                  Nv.5: {chosenSpec5.name}
+                </span>
+              )}
+              {chosenSpec10 && (
+                <span
+                  data-testid="active-spec-10"
+                  className="px-2 py-0.5 rounded bg-[#361b17] border border-[#c9523b] text-[10px] font-semibold text-[#ffb59e]"
+                >
+                  Nv.10: {chosenSpec10.name}
+                </span>
+              )}
+            </div>
+          )}
+
           <div className="grid grid-cols-3 gap-1.5 mb-2.5 text-center bg-[#12161e] rounded p-1.5 border border-[#283141]">
             <div>
               <div className="text-[10px] text-[#8d9ab0]">Daño</div>
               <div className="font-mono-num text-xs font-bold text-[#eef1f6]">
-                {hud.selectedTower.damage}
+                {selectedTower.damage}
               </div>
             </div>
             <div>
               <div className="text-[10px] text-[#8d9ab0]">Alcance</div>
               <div className="font-mono-num text-xs font-bold text-[#eef1f6]">
-                {hud.selectedTower.range}
+                {selectedTower.range}
               </div>
             </div>
             <div>
               <div className="text-[10px] text-[#8d9ab0]">Cadencia</div>
               <div className="font-mono-num text-xs font-bold text-[#eef1f6]">
-                {hud.selectedTower.fireRate.toFixed(1)}/s
+                {selectedTower.fireRate.toFixed(2)}/s
               </div>
             </div>
           </div>
@@ -253,40 +335,106 @@ export function GameHud({
           <button
             type="button"
             onClick={onCyclePriority}
-            className="w-full mb-2 px-2.5 py-1.5 rounded bg-[#222a38] hover:bg-[#2c3648] border border-[#384459] text-xs text-[#dce3ee] flex items-center justify-between cursor-pointer"
+            className="w-full mb-2.5 px-2.5 py-1.5 rounded bg-[#222a38] hover:bg-[#2c3648] border border-[#384459] text-xs text-[#dce3ee] flex items-center justify-between cursor-pointer"
           >
             <span className="text-[#9aa7bd]">Objetivo:</span>
-            <span className="font-semibold">{PRIORITY_LABELS[hud.selectedTower.priority]}</span>
+            <span className="font-semibold">{PRIORITY_LABELS[selectedTower.priority]}</span>
           </button>
 
-          <div className="flex items-center gap-2">
-            {hud.selectedTower.upgradeCost !== null ? (
+          {/* Tier 5 / Tier 10 Two-Branch Specialization Chooser */}
+          {specOptions && selectedTower.upgradeCost !== null ? (
+            <div className="mb-2.5 space-y-1.5" data-testid="spec-chooser">
+              <div className="flex items-center justify-between text-[11px]">
+                <span className="font-bold text-[#f5c451]">
+                  Especialización Nivel {selectedTower.pendingSpecTier}
+                </span>
+                <span
+                  className={`font-mono-num font-bold ${
+                    hud.gold >= selectedTower.upgradeCost ? 'text-[#f5c451]' : 'text-[#e06d6d]'
+                  }`}
+                >
+                  {selectedTower.upgradeCost} Oro
+                </span>
+              </div>
+
+              {specOptions.map((opt) => {
+                const canAfford = hud.gold >= selectedTower.upgradeCost!;
+                return (
+                  <button
+                    key={opt.branch}
+                    type="button"
+                    disabled={!canAfford}
+                    data-testid={`spec-option-${opt.branch}`}
+                    onClick={() => onUpgradeTower(opt.branch)}
+                    className={`w-full text-left p-2 rounded-md border transition-colors ${
+                      canAfford
+                        ? 'bg-[#222938] hover:bg-[#2d364a] border-[#f5a623] cursor-pointer'
+                        : 'bg-[#1a1f29] border-[#2e3748] opacity-65 cursor-not-allowed'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-[#eef1f6]">
+                        Rama {opt.branch}: {opt.name}
+                      </span>
+                      <span
+                        className="w-2.5 h-2.5 rounded-full shrink-0"
+                        style={{ backgroundColor: opt.accentColor }}
+                      />
+                    </div>
+                    <div className="text-[11px] text-[#aebad0] leading-snug mt-0.5">
+                      {opt.summary}
+                    </div>
+                  </button>
+                );
+              })}
+
               <button
                 type="button"
-                disabled={hud.gold < hud.selectedTower.upgradeCost}
-                onClick={onUpgradeTower}
-                className={`flex-1 py-2 px-2.5 rounded text-xs font-bold transition-colors ${
-                  hud.gold >= hud.selectedTower.upgradeCost
-                    ? 'bg-[#e6981c] hover:bg-[#f5ad34] text-[#11151d] cursor-pointer'
-                    : 'bg-[#252c38] text-[#6d788b] cursor-not-allowed'
-                }`}
+                onClick={onSellTower}
+                className="w-full py-1.5 px-2.5 rounded bg-[#2b2024] hover:bg-[#41282e] border border-[#61343b] text-[#f08b8b] text-xs font-semibold cursor-pointer"
               >
-                Mejorar ({hud.selectedTower.upgradeCost})
+                Vender (+{selectedTower.sellRefund})
               </button>
-            ) : (
-              <div className="flex-1 py-2 px-2.5 rounded bg-[#232b38] text-center text-xs font-semibold text-[#f5c451]">
-                Nivel Máx.
-              </div>
-            )}
+            </div>
+          ) : (
+            <div className="space-y-2">
+              {selectedTower.upgradeCost === null && selectedTower.maxLevel < 10 && (
+                <div className="text-[11px] text-[#c4a7ff] bg-[#1f1b30] border border-[#4c3e73] rounded px-2 py-1.5 leading-snug">
+                  Tope alcanzado (Nv. {selectedTower.maxLevel}). Sube el límite en el Árbol de
+                  Habilidades hasta Nv. 10.
+                </div>
+              )}
 
-            <button
-              type="button"
-              onClick={onSellTower}
-              className="py-2 px-2.5 rounded bg-[#2b2024] hover:bg-[#41282e] border border-[#61343b] text-[#f08b8b] text-xs font-semibold cursor-pointer"
-            >
-              Vender (+{hud.selectedTower.sellRefund})
-            </button>
-          </div>
+              <div className="flex items-center gap-2">
+                {selectedTower.upgradeCost !== null ? (
+                  <button
+                    type="button"
+                    disabled={hud.gold < selectedTower.upgradeCost}
+                    onClick={() => onUpgradeTower()}
+                    className={`flex-1 py-2 px-2.5 rounded text-xs font-bold transition-colors ${
+                      hud.gold >= selectedTower.upgradeCost
+                        ? 'bg-[#e6981c] hover:bg-[#f5ad34] text-[#11151d] cursor-pointer'
+                        : 'bg-[#252c38] text-[#6d788b] cursor-not-allowed'
+                    }`}
+                  >
+                    Subir Nv. {selectedTower.level + 1} ({selectedTower.upgradeCost})
+                  </button>
+                ) : (
+                  <div className="flex-1 py-2 px-2.5 rounded bg-[#232b38] text-center text-xs font-semibold text-[#f5c451]">
+                    Nv. Máx. ({selectedTower.level})
+                  </div>
+                )}
+
+                <button
+                  type="button"
+                  onClick={onSellTower}
+                  className="py-2 px-2.5 rounded bg-[#2b2024] hover:bg-[#41282e] border border-[#61343b] text-[#f08b8b] text-xs font-semibold cursor-pointer"
+                >
+                  Vender (+{selectedTower.sellRefund})
+                </button>
+              </div>
+            </div>
+          )}
         </div>
       )}
 
@@ -297,47 +445,64 @@ export function GameHud({
           <div className="flex items-center gap-1.5" role="group" aria-label="Construir torres">
             {TOWER_ORDER.map((type) => {
               const spec = TOWER_SPECS[type];
-              const affordable = hud.gold >= spec.cost;
-              const selected = hud.selectedBuildType === type;
+              const unlocked = isTowerUnlocked(type, hud.unlockedLevelIndex);
+              const affordable = unlocked && hud.gold >= spec.cost;
+              const selected = unlocked && hud.selectedBuildType === type;
 
               return (
                 <button
                   key={type}
                   type="button"
                   tabIndex={-1}
+                  disabled={!unlocked}
+                  data-testid={`build-slot-${type}`}
                   onClick={(e) => {
                     e.currentTarget.blur();
-                    onSelectBuild(type);
+                    if (unlocked) onSelectBuild(type);
                   }}
                   aria-pressed={selected}
-                  aria-label={`Construir ${spec.name}, coste ${spec.cost} oro, tecla ${spec.hotkey}`}
-                  className={`flex items-center gap-2 px-2.5 py-1.5 rounded-lg border text-left transition-colors shrink-0 cursor-pointer ${
-                    selected
-                      ? 'bg-[#283142] border-[#f5a623] text-white'
+                  aria-label={
+                    unlocked
+                      ? `Construir ${spec.name}, coste ${spec.cost} oro, tecla ${spec.hotkey}`
+                      : `${spec.name} bloqueada hasta el Nivel ${spec.requiredLevelIndex + 1}`
+                  }
+                  className={`flex items-center gap-2 px-2.5 py-1.5 rounded-lg border text-left transition-colors shrink-0 ${
+                    !unlocked
+                      ? 'bg-[#131720] border-[#232b38] text-[#5e6a7e] opacity-70 cursor-not-allowed'
+                      : selected
+                      ? 'bg-[#283142] border-[#f5a623] text-white cursor-pointer'
                       : affordable
-                      ? 'bg-[#1d2330] border-[#313b4d] text-[#dce3ee] hover:border-[#6a7a96]'
-                      : 'bg-[#181c24] border-[#262e3c] text-[#7a8599] opacity-75'
+                      ? 'bg-[#1d2330] border-[#313b4d] text-[#dce3ee] hover:border-[#6a7a96] cursor-pointer'
+                      : 'bg-[#181c24] border-[#262e3c] text-[#7a8599] opacity-80 cursor-pointer'
                   }`}
                 >
-                  <div className="relative shrink-0">
+                  <div className={`relative shrink-0 ${!unlocked ? 'grayscale opacity-50' : ''}`}>
                     <TowerIconSvg type={type} className="w-8 h-8" />
                     <span className="absolute -top-1 -left-1 w-4 h-4 rounded bg-[#0d1117] border border-[#465369] text-[10px] font-mono-num font-bold text-[#dce3ee] flex items-center justify-center">
-                      {spec.hotkey}
+                      {unlocked ? spec.hotkey : <Lock className="w-2.5 h-2.5 text-[#8a97ad]" />}
                     </span>
                   </div>
                   <div className="leading-tight pr-1">
                     <div className="flex items-center gap-2">
                       <span className="text-xs font-bold whitespace-nowrap">{spec.name}</span>
-                      <span
-                        className={`font-mono-num text-xs font-bold ${
-                          affordable ? 'text-[#f5c451]' : 'text-[#d96c6c]'
-                        }`}
-                      >
-                        {spec.cost}
-                      </span>
+                      {unlocked ? (
+                        <span
+                          className={`font-mono-num text-xs font-bold ${
+                            affordable ? 'text-[#f5c451]' : 'text-[#d96c6c]'
+                          }`}
+                        >
+                          {spec.cost}
+                        </span>
+                      ) : (
+                        <span className="font-mono-num text-[10px] font-semibold text-[#7a879c]">
+                          Nv.{spec.requiredLevelIndex + 1}
+                        </span>
+                      )}
                     </div>
                     <div className="text-[10px] text-[#9aa7bd] whitespace-nowrap">
-                      {spec.shortRole}
+                      {unlocked
+                        ? spec.shortRole
+                        : `Desbloquea en Nivel ${spec.requiredLevelIndex + 1}`}
                     </div>
                   </div>
                 </button>
