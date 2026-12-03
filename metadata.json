@@ -1,0 +1,6 @@
+{
+  "name": "Bastión de Hierro",
+  "description": "Tower defense medieval de vista cenital con oleadas masivas de orcos, niveles interminables y progreso guardado localmente.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
