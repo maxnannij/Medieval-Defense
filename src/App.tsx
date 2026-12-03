@@ -174,22 +174,22 @@ export default function App() {
     if (engine) {
       const runState = engine.exportCurrentRunState();
       persistProfile({ ...profileRef.current, activeRun: runState });
-      engine.setGameState('title');
+      engine.setGameState('title', selectedMapId);
     }
     setSkillTreeOpen(false);
     setEndSummary(null);
     transitionGameState('title');
-  }, [persistProfile, transitionGameState]);
+  }, [persistProfile, selectedMapId, transitionGameState]);
 
   const handleReturnTitleAfterGameOver = useCallback(() => {
     const engine = engineRef.current;
     if (engine) {
-      engine.setGameState('title');
+      engine.setGameState('title', selectedMapId);
     }
     setSkillTreeOpen(false);
     setEndSummary(null);
     transitionGameState('title');
-  }, [transitionGameState]);
+  }, [selectedMapId, transitionGameState]);
 
   const handleToggleMute = useCallback(() => {
     const nextMuted = !profileRef.current.muted;
@@ -294,6 +294,13 @@ export default function App() {
       engineRef.current = null;
     };
   }, [persistProfile, transitionGameState]);
+
+  // Live-preview the selected fortress biome & faction horde in the title screen background
+  useEffect(() => {
+    if (gameState === 'title') {
+      engineRef.current?.previewThemeMap(selectedMapId);
+    }
+  }, [gameState, selectedMapId]);
 
   // Unified keyboard listener (Title Enter/Space, Playing 1-5/Q/Space/Esc/P/M)
   useEffect(() => {

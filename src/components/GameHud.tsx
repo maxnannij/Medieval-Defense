@@ -13,6 +13,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { TOWER_ORDER, TOWER_SPECS, isTowerUnlocked } from '../game/rules';
+import { LEVEL_THEMES } from '../game/themes';
 import type { HudSnapshot, SpecBranch, TargetPriority, TowerType } from '../game/types';
 import { GateShieldIcon, GoldCoinIcon, OrcSkullIcon, TowerIconSvg, VolleyIcon } from './Icons';
 
@@ -156,10 +157,15 @@ export function GameHud({
 
           {/* Wave Progress toward Wave 15 / Endless */}
           <div className="leading-none min-w-0">
-            <div className="hidden sm:block text-[10px] font-semibold uppercase tracking-wider text-[#9aa7bd] truncate">
-              {hud.mapName}
-              {hud.mapSeed > 0 ? ` · Mapa #${hud.mapSeed}` : ''} ·{' '}
-              {endlessReached ? 'Modo Infinito' : `Meta Ol. ${hud.unlockWaveTarget}`}
+            <div className="hidden sm:flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-[#9aa7bd] truncate">
+              <span
+                className="w-2 h-2 rounded-full shrink-0"
+                style={{ backgroundColor: LEVEL_THEMES[hud.themeId].badgeColor }}
+              />
+              <span className="truncate">
+                {hud.mapName} · {hud.themeName} ·{' '}
+                {endlessReached ? 'Modo Infinito' : `Meta Ol. ${hud.unlockWaveTarget}`}
+              </span>
             </div>
             <div className="flex items-baseline gap-1.5 sm:gap-2 sm:mt-0.5">
               <span
@@ -177,12 +183,15 @@ export function GameHud({
 
           <div className="h-6 w-px bg-[#2e3849] hidden md:block shrink-0" aria-hidden="true" />
 
-          {/* Active Orc Count */}
-          <div className="hidden md:flex items-center gap-2 shrink-0" aria-label="Orcos restantes">
+          {/* Active Faction Enemy Count */}
+          <div
+            className="hidden md:flex items-center gap-2 shrink-0"
+            aria-label={`${hud.factionPlural} restantes`}
+          >
             <OrcSkullIcon className="w-5 h-5 shrink-0" />
             <div className="leading-none">
               <div className="text-[10px] font-semibold uppercase tracking-wider text-[#9aa7bd]">
-                Horda
+                {hud.factionPlural}
               </div>
               <div
                 data-testid="hud-enemies"

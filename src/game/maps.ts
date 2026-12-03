@@ -1,3 +1,4 @@
+import { getThemeForMapIndex } from './themes';
 import type { BuildPad, MapDefinition } from './types';
 
 export const WORLD_WIDTH = 2560;
@@ -5,7 +6,10 @@ export const WORLD_HEIGHT = 1520;
 export const GRID_COLS = 104;
 export const GRID_ROWS = 62;
 
-type BaseMapSeed = Omit<MapDefinition, 'width' | 'height' | 'gridCols' | 'gridRows'>;
+type BaseMapSeed = Omit<
+  MapDefinition,
+  'width' | 'height' | 'gridCols' | 'gridRows' | 'themeId' | 'themeName' | 'factionName'
+>;
 
 /**
  * Doubles legacy 1280x760 coordinates into the expansive 2560x1520 battlefield
@@ -61,8 +65,13 @@ function expandTemplateToDoubleSize(base: BaseMapSeed): MapDefinition {
     }
   }
 
+  const theme = getThemeForMapIndex(base.index);
+
   return {
     ...base,
+    themeId: theme.id,
+    themeName: theme.themeName,
+    factionName: theme.factionName,
     width: WORLD_WIDTH,
     height: WORLD_HEIGHT,
     gridCols: GRID_COLS,
@@ -162,8 +171,8 @@ const RAW_MAPS: BaseMapSeed[] = [
   {
     id: 'bastion-dos-antorchas',
     index: 1,
-    name: 'Bastión de las Dos Antorchas',
-    subtitle: 'Doble muro escalonado con pasillo en serpentina',
+    name: 'Cripta de las Antorchas',
+    subtitle: 'Catacumbas malditas infestadas de no-muertos',
     difficultyLabel: 'Veterano',
     unlocksTower: 'catapult',
     cavernPolygon: [
@@ -215,8 +224,8 @@ const RAW_MAPS: BaseMapSeed[] = [
   {
     id: 'catacumbas-yunque',
     index: 2,
-    name: 'Catacumbas del Yunque',
-    subtitle: 'Tres corredores entre pilares de basalto oscuro',
+    name: 'Glaciar del Yunque',
+    subtitle: 'Fortaleza helada asediada por lobos y yetis',
     difficultyLabel: 'Difícil',
     unlocksTower: 'tar',
     cavernPolygon: [
@@ -269,8 +278,8 @@ const RAW_MAPS: BaseMapSeed[] = [
   {
     id: 'ciudadela-eterna',
     index: 3,
-    name: 'La Ciudadela Eterna',
-    subtitle: 'Asedio simultáneo desde brechas norte y oeste',
+    name: 'Ciudadela de la Selva',
+    subtitle: 'Ruinas antiguas invadidas por trasgos y arañas',
     difficultyLabel: 'Implacable',
     unlocksTower: 'cannon',
     cavernPolygon: [
@@ -325,7 +334,7 @@ const RAW_MAPS: BaseMapSeed[] = [
     id: 'trono-obsidiana',
     index: 4,
     name: 'Trono de Obsidiana',
-    subtitle: 'Encrucijada abisal con cuatro columnas de fuego',
+    subtitle: 'Abismo volcánico bajo el mando de la legión demoníaca',
     difficultyLabel: 'Pesadilla',
     unlocksTower: 'brazier',
     cavernPolygon: [

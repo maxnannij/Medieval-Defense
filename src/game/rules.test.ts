@@ -11,6 +11,7 @@ import { MAPS, WORLD_HEIGHT, WORLD_WIDTH } from './maps';
 import { generateProceduralMap } from './procedural';
 import {
   BASE_MAX_TOWER_LEVEL,
+  ENEMY_SPECS,
   TOWER_ORDER,
   UNLOCK_WAVE_THRESHOLD,
   buildFlowField,
@@ -31,6 +32,7 @@ import {
   purchaseTowerSkill,
   sampleFlowField,
 } from './rules';
+import { LEVEL_THEMES } from './themes';
 
 test('all 5 medieval maps have connected flow fields from every spawn breach to the citadel gate', () => {
   assert.equal(MAPS.length, 5);
@@ -232,4 +234,42 @@ test('wave 1 starts with orcs, upgrade costs scale cleanly, and legacy saves mig
   assert.equal(migrated.unlockedLevelIndex, 1);
   assert.equal(migrated.masteryPoints, 0);
   assert.equal(migrated.skillTree.towers.ballista.levelCap, 0);
+});
+
+test('all 5 levels have unique biome themes, 30 non-overlapping enemies, and faction-matched wave plans', () => {
+  const seenThemes = new Set<string>();
+  const seenArchetypes = new Set<string>();
+
+  for (const map of MAPS) {
+    assert.ok(!seenThemes.has(map.themeId), `Duplicate themeId ${map.themeId}`);
+    seenThemes.add(map.themeId);
+
+    const theme = LEVEL_THEMES[map.themeId];
+    const rosterList = Object.values(theme.roster);
+    assert.equal(rosterList.length, 6);
+
+    for (const arch of rosterList) {
+      assert.ok(!seenArchetypes.has(arch), `Enemy ${arch} reused across themes`);
+      seenArchetypes.add(arch);
+      const spec = ENEMY_SPECS[arch];
+      assert.ok(spec, `Missing ENEMY_SPECS entry for ${arch}`);
+      assert.equal(spec.themeId, map.themeId);
+    }
+
+    // Verify waves 1, 4, 5, 7, and 15 spawn strictly enemies from this level's faction
+    for (const waveNum of [1, 4, 5, 7, 15]) {
+      const plan = generateWavePlan(waveNum, map.index);
+      assert.ok(plan.groups.length > 0);
+      for (const group of plan.groups) {
+        assert.equal(
+          ENEMY_SPECS[group.archetype].themeId,
+          map.themeId,
+          `Map ${map.id} wave ${waveNum} spawned wrong-faction enemy ${group.archetype}`
+        );
+      }
+    }
+  }
+
+  assert.equal(seenThemes.size, 5);
+  assert.equal(seenArchetypes.size, 30);
 });

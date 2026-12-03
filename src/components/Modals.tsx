@@ -113,7 +113,7 @@ export function GameOverModal({
             </div>
           </div>
           <div className="rounded-lg bg-[#12161e] border border-[#2a3344] p-2.5 text-center">
-            <div className="text-[11px] text-[#95a3b8] mb-0.5">Orcos</div>
+            <div className="text-[11px] text-[#95a3b8] mb-0.5">{summary.factionPlural}</div>
             <div className="font-mono-num text-lg font-bold text-[#8fb38b]">
               {summary.kills}
             </div>

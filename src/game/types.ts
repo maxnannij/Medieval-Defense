@@ -6,13 +6,48 @@ export type TargetPriority = 'first' | 'strong' | 'close';
 
 export type SpecBranch = 'A' | 'B';
 
+export type LevelThemeId = 'cavern' | 'crypt' | 'glacier' | 'jungle' | 'volcano';
+
+export type EnemyRole = 'grunt' | 'runner' | 'shield' | 'brute' | 'caster' | 'boss';
+
+export type EnemyVisualKind = 'humanoid' | 'skeleton' | 'quadruped' | 'spider' | 'golem' | 'demon';
+
 export type EnemyArchetype =
+  // Nivel 1: Caverna de Piedra — Horda de Orcos
   | 'orc_grunt'
   | 'orc_runner'
   | 'orc_shield'
   | 'orc_brute'
   | 'orc_shaman'
-  | 'orc_warlord';
+  | 'orc_warlord'
+  // Nivel 2: Cripta Maldita — Legión de No-Muertos
+  | 'skeleton_footman'
+  | 'ghoul_stalker'
+  | 'bone_sentinel'
+  | 'crypt_abomination'
+  | 'necromancer'
+  | 'lich_king'
+  // Nivel 3: Fortaleza Helada — Tribus del Hielo
+  | 'frost_raider'
+  | 'ice_wolf'
+  | 'glacier_guard'
+  | 'frost_yeti'
+  | 'cryomancer'
+  | 'frost_titan'
+  // Nivel 4: Ruinas de la Selva — Horda Silvana & Arácnida
+  | 'goblin_skirmisher'
+  | 'venom_spider'
+  | 'bark_guardian'
+  | 'swamp_troll'
+  | 'spores_druid'
+  | 'brood_queen'
+  // Nivel 5: Abismo Volcánico — Legión Demoníaca
+  | 'imp_raider'
+  | 'hellhound'
+  | 'obsidian_knight'
+  | 'magma_golem'
+  | 'chaos_warlock'
+  | 'archdemon_lord';
 
 export interface Vec2 {
   x: number;
@@ -56,6 +91,9 @@ export interface SpawnZone {
 export interface MapDefinition {
   id: string;
   index: number;
+  themeId: LevelThemeId;
+  themeName: string;
+  factionName: string;
   name: string;
   subtitle: string;
   difficultyLabel: string;
@@ -158,6 +196,9 @@ export interface TowerInstance {
 
 export interface EnemySpec {
   archetype: EnemyArchetype;
+  themeId: LevelThemeId;
+  role: EnemyRole;
+  visualKind: EnemyVisualKind;
   name: string;
   baseHp: number;
   speed: number;
@@ -168,6 +209,8 @@ export interface EnemySpec {
   bodyColor: string;
   shoulderColor: string;
   helmColor: string;
+  accentColor: string;
+  deathParticleColor: string;
   isBoss?: boolean;
 }
 
@@ -300,6 +343,9 @@ export interface HudSnapshot {
   mapId: string;
   mapIndex: number;
   mapName: string;
+  themeId: LevelThemeId;
+  themeName: string;
+  factionPlural: string;
   mapSeed: number;
   wave: number;
   waveTitle: string;
@@ -350,6 +396,7 @@ export interface HudSnapshot {
 export interface EndRunSnapshot {
   mapId: string;
   mapName: string;
+  factionPlural: string;
   waveReached: number;
   bestWave: number;
   kills: number;

@@ -10,6 +10,7 @@ import {
 } from './camera';
 import { MAPS, WORLD_HEIGHT, WORLD_WIDTH, getMapById } from './maps';
 import { createRandomMapSeed, generateProceduralMap } from './procedural';
+import { LEVEL_THEMES } from './themes';
 import {
   ENEMY_SPECS,
   TOWER_SPECS,
@@ -423,18 +424,28 @@ export class TowerDefenseEngine {
     };
   }
 
-  setGameState(state: GameState) {
+  setGameState(state: GameState, previewMapId?: string) {
     this.gameState = state;
     this.pressedPanKeys.clear();
     if (state === 'title') {
       this.selectedBuildType = null;
       this.selectedTowerId = null;
       this.volleyAiming = false;
-      this.loadMapGeometry(MAPS[0]);
+      const targetMap = previewMapId ? getMapById(previewMapId) : MAPS[0];
+      this.loadMapGeometry(targetMap);
       this.setupAttractScene();
     }
     this.resize();
     this.hudDirty = true;
+  }
+
+  previewThemeMap(mapId: string) {
+    if (this.gameState !== 'title') return;
+    const nextMap = getMapById(mapId);
+    if (this.map.id === nextMap.id && this.enemies.length > 0) return;
+    this.loadMapGeometry(nextMap);
+    this.setupAttractScene();
+    this.resize();
   }
 
   syncProfileMeta(
@@ -604,9 +615,11 @@ export class TowerDefenseEngine {
 
   private setupAttractScene() {
     this.clearSimulationEntities();
-    // Pre-populate a dense river of top-down orcs flowing around the central bastion (mirrors reference!)
+    // Pre-populate a dense river of top-down faction enemies flowing around the fortress
     const map = this.map;
+    const roster = LEVEL_THEMES[map.themeId].roster;
     const seedPoints: Array<{ x: number; y: number; arch: EnemyArchetype }> = [];
+
     // Left flank stream
     for (let i = 0; i < 48; i++) {
       const col = i % 4;
@@ -617,7 +630,7 @@ export class TowerDefenseEngine {
         seedPoints.push({
           x: bx,
           y: by,
-          arch: i % 9 === 0 ? 'orc_brute' : 'orc_grunt',
+          arch: i % 9 === 0 ? roster.brute : i % 6 === 0 ? roster.runner : roster.grunt,
         });
       }
     }
@@ -631,8 +644,39 @@ export class TowerDefenseEngine {
         seedPoints.push({
           x: baseX + (Math.random() * 14 - 7),
           y: baseY + (Math.random() * 14 - 7),
-          arch: i % 11 === 0 ? 'orc_brute' : i % 7 === 0 ? 'orc_shield' : 'orc_grunt',
+          arch:
+            i % 13 === 0
+              ? roster.brute
+              : i % 8 === 0
+              ? roster.shield
+              : i % 5 === 0
+              ? roster.runner
+              : roster.grunt,
         });
+      }
+    }
+    // Fallback scatter near spawns for non-cavern layouts with different obstacle footprints
+    if (seedPoints.length < 72) {
+      for (let i = 0; i < 84; i++) {
+        const sp = map.spawns[i % map.spawns.length];
+        const distOut = 20 + (i % 14) * 34;
+        const spread = ((i % 7) - 3) * 32;
+        const px = sp.x + sp.w * 0.5 + sp.dirX * distOut - sp.dirY * spread;
+        const py = sp.y + sp.h * 0.5 + sp.dirY * distOut + sp.dirX * spread;
+        if (isPointWalkable(map, px, py, 16)) {
+          seedPoints.push({
+            x: px,
+            y: py,
+            arch:
+              i % 11 === 0
+                ? roster.brute
+                : i % 7 === 0
+                ? roster.shield
+                : i % 4 === 0
+                ? roster.runner
+                : roster.grunt,
+          });
+        }
       }
     }
     for (const sp of seedPoints) {
@@ -646,13 +690,14 @@ export class TowerDefenseEngine {
     off.width = WORLD_WIDTH;
     off.height = WORLD_HEIGHT;
     const ctx = off.getContext('2d')!;
+    const theme = LEVEL_THEMES[this.map.themeId];
 
-    // 1. Solid outer cavern rock dark slate background
-    ctx.fillStyle = '#242a35';
+    // 1. Solid outer cavern rock background themed per biome
+    ctx.fillStyle = theme.outerRockBg;
     ctx.fillRect(0, 0, WORLD_WIDTH, WORLD_HEIGHT);
 
     // Subtle stratified rock texture outside the cavern
-    ctx.fillStyle = 'rgba(10, 13, 19, 0.28)';
+    ctx.fillStyle = theme.outerRockStrata;
     for (let i = 0; i < 420; i++) {
       const rx = (i * 389) % WORLD_WIDTH;
       const ry = (i * 617) % WORLD_HEIGHT;
@@ -669,7 +714,7 @@ export class TowerDefenseEngine {
     ctx.closePath();
     ctx.clip();
 
-    // Cool desaturated slate-blue cavern stone gradient across the double-sized hall
+    // Biome-specific stone / ice / ruin / basalt floor gradient across the double-sized hall
     const floorGrad = ctx.createRadialGradient(
       WORLD_WIDTH * 0.5,
       WORLD_HEIGHT * 0.45,
@@ -678,14 +723,14 @@ export class TowerDefenseEngine {
       WORLD_HEIGHT * 0.5,
       1540
     );
-    floorGrad.addColorStop(0, '#78849a');
-    floorGrad.addColorStop(0.65, '#687489');
-    floorGrad.addColorStop(1, '#586377');
+    floorGrad.addColorStop(0, theme.floorCenter);
+    floorGrad.addColorStop(0.65, theme.floorMid);
+    floorGrad.addColorStop(1, theme.floorEdge);
     ctx.fillStyle = floorGrad;
     ctx.fillRect(0, 0, WORLD_WIDTH, WORLD_HEIGHT);
 
     // Subtle stone flagstone seams
-    ctx.strokeStyle = 'rgba(20, 26, 36, 0.08)';
+    ctx.strokeStyle = theme.seamColor;
     ctx.lineWidth = 1.25;
     for (let x = 0; x < WORLD_WIDTH; x += 80) {
       ctx.beginPath();
@@ -700,7 +745,7 @@ export class TowerDefenseEngine {
       ctx.stroke();
     }
 
-    // Crisp pebble/gravel flecks scattered on the stone floor
+    // Crisp pebble/gravel flecks scattered on the floor
     let seed = (this.map.seed ?? this.map.index * 9973) + 1337;
     const rand = () => {
       seed = (seed * 16807) % 2147483647;
@@ -710,10 +755,126 @@ export class TowerDefenseEngine {
       const px = rand() * WORLD_WIDTH;
       const py = rand() * WORLD_HEIGHT;
       const sz = rand() < 0.8 ? 2.1 : 3.2;
-      ctx.fillStyle = rand() < 0.72 ? 'rgba(18, 22, 30, 0.42)' : 'rgba(205, 215, 232, 0.22)';
+      ctx.fillStyle = rand() < 0.72 ? theme.fleckDark : theme.fleckLight;
       ctx.beginPath();
       ctx.arc(px, py, sz, 0, Math.PI * 2);
       ctx.fill();
+    }
+
+    // Distinct environmental biome floor accents (zero runtime cost!)
+    if (theme.id === 'crypt') {
+      // Spectral moss patches & scattered ancient bone shards
+      for (let i = 0; i < 42; i++) {
+        const mx = 160 + rand() * (WORLD_WIDTH - 320);
+        const my = 120 + rand() * (WORLD_HEIGHT - 240);
+        ctx.fillStyle = 'rgba(54, 138, 108, 0.14)';
+        ctx.beginPath();
+        ctx.ellipse(mx, my, 24 + rand() * 34, 14 + rand() * 20, rand() * Math.PI, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.strokeStyle = 'rgba(220, 214, 194, 0.34)';
+      ctx.lineWidth = 2.6;
+      ctx.lineCap = 'round';
+      for (let i = 0; i < 55; i++) {
+        const bx = 180 + rand() * (WORLD_WIDTH - 360);
+        const by = 140 + rand() * (WORLD_HEIGHT - 280);
+        const ang = rand() * Math.PI * 2;
+        const len = 10 + rand() * 12;
+        ctx.beginPath();
+        ctx.moveTo(bx - Math.cos(ang) * len * 0.5, by - Math.sin(ang) * len * 0.5);
+        ctx.lineTo(bx + Math.cos(ang) * len * 0.5, by + Math.sin(ang) * len * 0.5);
+        ctx.stroke();
+      }
+    } else if (theme.id === 'glacier') {
+      // Crystalline ice fissures & translucent frost facets
+      ctx.strokeStyle = 'rgba(218, 244, 255, 0.32)';
+      ctx.lineWidth = 1.8;
+      for (let i = 0; i < 48; i++) {
+        const fx = 160 + rand() * (WORLD_WIDTH - 320);
+        const fy = 120 + rand() * (WORLD_HEIGHT - 240);
+        const ang = rand() * Math.PI * 2;
+        const len = 34 + rand() * 58;
+        ctx.beginPath();
+        ctx.moveTo(fx, fy);
+        ctx.lineTo(fx + Math.cos(ang) * len * 0.5, fy + Math.sin(ang) * len * 0.5);
+        ctx.lineTo(
+          fx + Math.cos(ang + 0.35) * len,
+          fy + Math.sin(ang + 0.35) * len
+        );
+        ctx.stroke();
+      }
+      for (let i = 0; i < 36; i++) {
+        const cx = 180 + rand() * (WORLD_WIDTH - 360);
+        const cy = 140 + rand() * (WORLD_HEIGHT - 280);
+        const r = 10 + rand() * 14;
+        ctx.fillStyle = 'rgba(220, 248, 255, 0.16)';
+        ctx.beginPath();
+        ctx.moveTo(cx, cy - r);
+        ctx.lineTo(cx + r * 0.65, cy);
+        ctx.lineTo(cx, cy + r);
+        ctx.lineTo(cx - r * 0.65, cy);
+        ctx.closePath();
+        ctx.fill();
+      }
+    } else if (theme.id === 'jungle') {
+      // Overgrown mossy patches & creeping ruin vines
+      for (let i = 0; i < 56; i++) {
+        const vx = 160 + rand() * (WORLD_WIDTH - 320);
+        const vy = 120 + rand() * (WORLD_HEIGHT - 240);
+        ctx.fillStyle = rand() < 0.5 ? 'rgba(66, 98, 42, 0.22)' : 'rgba(132, 178, 66, 0.14)';
+        ctx.beginPath();
+        ctx.ellipse(vx, vy, 22 + rand() * 38, 12 + rand() * 20, rand() * Math.PI, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.strokeStyle = 'rgba(46, 72, 28, 0.36)';
+      ctx.lineWidth = 2.4;
+      for (let i = 0; i < 36; i++) {
+        const sx = 180 + rand() * (WORLD_WIDTH - 360);
+        const sy = 140 + rand() * (WORLD_HEIGHT - 280);
+        const ang = rand() * Math.PI * 2;
+        const len = 38 + rand() * 64;
+        ctx.beginPath();
+        ctx.moveTo(sx, sy);
+        ctx.quadraticCurveTo(
+          sx + Math.cos(ang + 0.5) * len * 0.55,
+          sy + Math.sin(ang + 0.5) * len * 0.55,
+          sx + Math.cos(ang) * len,
+          sy + Math.sin(ang) * len
+        );
+        ctx.stroke();
+      }
+    } else if (theme.id === 'volcano') {
+      // Glowing molten lava fissures crisscrossing the scorched basalt floor
+      for (let i = 0; i < 34; i++) {
+        let lx = 180 + rand() * (WORLD_WIDTH - 360);
+        let ly = 140 + rand() * (WORLD_HEIGHT - 280);
+        const segs = 3 + Math.floor(rand() * 3);
+        let ang = rand() * Math.PI * 2;
+        const pts: Array<{ x: number; y: number }> = [{ x: lx, y: ly }];
+        for (let s = 0; s < segs; s++) {
+          ang += (rand() - 0.5) * 1.1;
+          const step = 28 + rand() * 44;
+          lx += Math.cos(ang) * step;
+          ly += Math.sin(ang) * step;
+          pts.push({ x: lx, y: ly });
+        }
+
+        // Outer crimson magma glow
+        ctx.strokeStyle = 'rgba(224, 58, 24, 0.32)';
+        ctx.lineWidth = 7.5;
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        ctx.beginPath();
+        pts.forEach((p, idx) => (idx === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
+        ctx.stroke();
+
+        // Bright molten core vein
+        ctx.strokeStyle = 'rgba(255, 168, 72, 0.58)';
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        pts.forEach((p, idx) => (idx === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
+        ctx.stroke();
+      }
     }
 
     // Inner ambient cavern wall shadow along the edge
@@ -748,19 +909,22 @@ export class TowerDefenseEngine {
       }
     }
 
-    // Soft warm peach-amber radial torchlight pools baked onto the cool slate floor (zero hard sector cut lines!)
+    // Soft biome-tinted radial torchlight pools baked onto the floor (zero hard sector cut lines!)
     ctx.save();
     ctx.globalCompositeOperation = 'screen';
+    const [ir, ig, ib] = theme.torchPoolInner;
+    const [mr, mg, mb] = theme.torchPoolMid;
+    const [or, og, ob] = theme.torchPoolOuter;
     for (const t of this.map.torches) {
       const rad = t.radius;
       const intensity = t.intensity ?? 0.9;
       const lx = t.x + Math.cos(t.angle) * 28;
       const ly = t.y + Math.sin(t.angle) * 28;
       const grad = ctx.createRadialGradient(lx, ly, 8, lx, ly, rad);
-      grad.addColorStop(0, `rgba(255, 208, 148, ${(0.58 * intensity).toFixed(3)})`);
-      grad.addColorStop(0.32, `rgba(255, 182, 120, ${(0.34 * intensity).toFixed(3)})`);
-      grad.addColorStop(0.68, `rgba(242, 152, 98, ${(0.12 * intensity).toFixed(3)})`);
-      grad.addColorStop(1, 'rgba(242, 152, 98, 0)');
+      grad.addColorStop(0, `rgba(${ir}, ${ig}, ${ib}, ${(0.58 * intensity).toFixed(3)})`);
+      grad.addColorStop(0.32, `rgba(${mr}, ${mg}, ${mb}, ${(0.34 * intensity).toFixed(3)})`);
+      grad.addColorStop(0.68, `rgba(${or}, ${og}, ${ob}, ${(0.12 * intensity).toFixed(3)})`);
+      grad.addColorStop(1, `rgba(${or}, ${og}, ${ob}, 0)`);
       ctx.fillStyle = grad;
       ctx.beginPath();
       ctx.arc(lx, ly, rad, 0, Math.PI * 2);
@@ -768,7 +932,7 @@ export class TowerDefenseEngine {
     }
     ctx.restore();
 
-    // 3. Interior chamfered stone monolith obstacles with grounded drop shadows & thick ink border
+    // 3. Interior chamfered monolith obstacles with biome-specific tones & thick ink border
     for (const obs of this.map.obstacles) {
       const poly = getObstaclePolygon(obs);
       ctx.save();
@@ -779,7 +943,7 @@ export class TowerDefenseEngine {
       ctx.beginPath();
       poly.forEach((pt, idx) => (idx === 0 ? ctx.moveTo(pt.x, pt.y) : ctx.lineTo(pt.x, pt.y)));
       ctx.closePath();
-      ctx.fillStyle = '#303744';
+      ctx.fillStyle = theme.obstacleBottom;
       ctx.fill();
       ctx.restore();
 
@@ -789,12 +953,12 @@ export class TowerDefenseEngine {
       poly.forEach((pt, idx) => (idx === 0 ? ctx.moveTo(pt.x, pt.y) : ctx.lineTo(pt.x, pt.y)));
       ctx.closePath();
       const grad = ctx.createLinearGradient(obs.x, obs.y, obs.x, obs.y + obs.h);
-      grad.addColorStop(0, '#374050');
-      grad.addColorStop(1, '#282e3a');
+      grad.addColorStop(0, theme.obstacleTop);
+      grad.addColorStop(1, theme.obstacleBottom);
       ctx.fillStyle = grad;
       ctx.fill();
 
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.06)';
+      ctx.strokeStyle = theme.obstacleHighlight;
       ctx.lineWidth = 4;
       ctx.stroke();
 
@@ -828,11 +992,12 @@ export class TowerDefenseEngine {
   }
 
   private drawCitadelGate(ctx: CanvasRenderingContext2D, gx: number, gy: number) {
+    const theme = LEVEL_THEMES[this.map.themeId];
     ctx.save();
     ctx.translate(gx, gy);
 
     // Fortified iron & stone threshold pad scaled for the grand 2x cavern
-    ctx.fillStyle = '#252b36';
+    ctx.fillStyle = theme.obstacleBottom;
     ctx.strokeStyle = '#090c10';
     ctx.lineWidth = 4;
     ctx.beginPath();
@@ -858,9 +1023,9 @@ export class TowerDefenseEngine {
     ctx.lineTo(62, 8);
     ctx.stroke();
 
-    // Flanking stone gate towers with warm glowing ember slits
+    // Flanking stone gate towers with biome-tinted glowing braziers
     for (const sx of [-70, 70]) {
-      ctx.fillStyle = '#384152';
+      ctx.fillStyle = theme.obstacleTop;
       ctx.strokeStyle = '#090c10';
       ctx.lineWidth = 3.5;
       ctx.beginPath();
@@ -868,7 +1033,7 @@ export class TowerDefenseEngine {
       ctx.fill();
       ctx.stroke();
 
-      ctx.fillStyle = '#f5a623';
+      ctx.fillStyle = theme.torchFlameColor;
       ctx.beginPath();
       ctx.arc(sx, 0, 6.8, 0, Math.PI * 2);
       ctx.fill();
@@ -1291,12 +1456,13 @@ export class TowerDefenseEngine {
     this.attractSpawnTimer -= dt;
     if (this.attractSpawnTimer <= 0 && this.enemies.length < 155) {
       this.attractSpawnTimer = 0.2;
+      const roster = LEVEL_THEMES[this.map.themeId].roster;
       const sp = this.map.spawns[Math.floor(Math.random() * this.map.spawns.length)];
       const sx = sp.x + Math.random() * sp.w;
       const sy = sp.y + Math.random() * sp.h;
       const r = Math.random();
       const arch: EnemyArchetype =
-        r < 0.12 ? 'orc_brute' : r < 0.26 ? 'orc_shield' : r < 0.42 ? 'orc_runner' : 'orc_grunt';
+        r < 0.12 ? roster.brute : r < 0.26 ? roster.shield : r < 0.42 ? roster.runner : roster.grunt;
       this.spawnEnemyAt(arch, sx, sy, 3);
     }
     this.updateEnemies(dt * 0.9, true);
@@ -1348,7 +1514,7 @@ export class TowerDefenseEngine {
       burnTimer: 0,
       burnDps: 0,
       hasteTimer: 0,
-      abilityCooldown: archetype === 'orc_shaman' ? 3.5 : archetype === 'orc_warlord' ? 5.0 : 999,
+      abilityCooldown: spec.role === 'caster' ? 3.5 : spec.role === 'boss' ? 5.0 : 999,
       telegraphTimer: 0,
       dying: false,
       deathTimer: 0,
@@ -1434,13 +1600,20 @@ export class TowerDefenseEngine {
         }
       }
 
-      // Shaman & Warlord telegraphed war-drum aura policy
-      if (!attractLoop && (e.archetype === 'orc_shaman' || e.archetype === 'orc_warlord')) {
+      // Faction Caster & Boss telegraphed haste aura policy
+      const enemySpec = ENEMY_SPECS[e.archetype];
+      if (!attractLoop && (enemySpec.role === 'caster' || enemySpec.role === 'boss')) {
         if (e.telegraphTimer > 0) {
           e.telegraphTimer -= dt;
           if (e.telegraphTimer <= 0) {
-            const auraRadius = e.archetype === 'orc_warlord' ? 140 : 105;
-            this.spawnParticleRing(e.x, e.y, auraRadius, '#f5a623', 0.45);
+            const auraRadius = enemySpec.role === 'boss' ? 140 : 105;
+            this.spawnParticleRing(
+              e.x,
+              e.y,
+              auraRadius,
+              LEVEL_THEMES[this.map.themeId].auraColor,
+              0.45
+            );
             for (const ally of this.enemies) {
               if (ally.dying) continue;
               const dx = ally.x - e.x;
@@ -1453,7 +1626,7 @@ export class TowerDefenseEngine {
         } else {
           e.abilityCooldown -= dt;
           if (e.abilityCooldown <= 0) {
-            e.abilityCooldown = e.archetype === 'orc_warlord' ? 6.5 : 5.2;
+            e.abilityCooldown = enemySpec.role === 'boss' ? 6.5 : 5.2;
             e.telegraphTimer = 0.55; // Visible 0.55s windup ring before haste pulse triggers
           }
         }
@@ -1466,7 +1639,7 @@ export class TowerDefenseEngine {
       let steerY = flow.vy;
 
       // Runner flanks slightly wider along edges
-      if (e.archetype === 'orc_runner') {
+      if (enemySpec.role === 'runner') {
         const flank = Math.sin(e.id * 1.7 + this.visualTime * 1.8) * 0.22;
         steerX += -flow.vy * flank;
         steerY += flow.vx * flank;
@@ -1877,8 +2050,9 @@ export class TowerDefenseEngine {
         const hitR = e.radius + (p.towerType === 'cannon' ? 9 : 6);
         if (dx * dx + dy * dy <= hitR * hitR) {
           p.hitIds.push(e.id);
+          const targetRole = ENEMY_SPECS[e.archetype].role;
           const isHeavyTarget =
-            e.isBoss || e.archetype === 'orc_brute' || e.archetype === 'orc_shield';
+            Boolean(e.isBoss) || targetRole === 'brute' || targetRole === 'shield';
           const rawDmg = isHeavyTarget ? p.damage * p.bossDamageMultiplier : p.damage;
           const dealt = calculateDamageAfterArmor(rawDmg, e.armor, p.armorPiercing);
           const killed = this.damageEnemy(e, dealt, sourceTower);
@@ -2037,14 +2211,15 @@ export class TowerDefenseEngine {
       this.spawnFloatingText(enemy.x, enemy.y - 32, `+${gained} PM`, '#a78bfa');
     }
 
-    const isHeavy = enemy.archetype === 'orc_brute' || Boolean(enemy.isBoss);
+    const enemySpec = ENEMY_SPECS[enemy.archetype];
+    const isHeavy = enemySpec.role === 'brute' || Boolean(enemy.isBoss);
     soundEngine.playEnemyKill(isHeavy);
 
     this.spawnBurst(
       enemy.x,
       enemy.y,
       enemy.isBoss ? 28 : isHeavy ? 14 : 6,
-      enemy.isBoss ? '#f5a623' : '#566d56',
+      enemy.isBoss ? LEVEL_THEMES[this.map.themeId].auraColor : enemySpec.deathParticleColor,
       'dot',
       isHeavy ? 140 : 85
     );
@@ -2052,7 +2227,13 @@ export class TowerDefenseEngine {
     if (enemy.isBoss) {
       this.hitstopTimer = 0.06;
       this.trauma = Math.min(1, this.trauma + 0.55);
-      this.spawnParticleRing(enemy.x, enemy.y, 92, '#f5c451', 0.52);
+      this.spawnParticleRing(
+        enemy.x,
+        enemy.y,
+        92,
+        LEVEL_THEMES[this.map.themeId].auraColor,
+        0.52
+      );
       this.spawnFloatingText(enemy.x, enemy.y - 26, `+${effectiveBounty} Oro`, '#f5c451');
     } else if (isHeavy) {
       this.hitstopTimer = Math.max(this.hitstopTimer, 0.028);
@@ -2108,6 +2289,7 @@ export class TowerDefenseEngine {
     this.callbacks.onGameOver({
       mapId: this.map.id,
       mapName: this.map.name,
+      factionPlural: LEVEL_THEMES[this.map.themeId].factionPlural,
       waveReached: reachedWave,
       bestWave: reachedWave,
       kills: this.kills,
@@ -2379,7 +2561,7 @@ export class TowerDefenseEngine {
     for (const arch of archetypes) {
       const spec = ENEMY_SPECS[arch];
       const r = spec.radius;
-      const size = Math.ceil(r * 3.8);
+      const size = Math.ceil(r * 4.4);
       const half = size * 0.5;
 
       for (const variant of variants) {
@@ -2389,92 +2571,433 @@ export class TowerDefenseEngine {
         const ctx = off.getContext('2d')!;
         ctx.translate(half, half);
 
+        const fillBody =
+          variant === 'hit' ? '#f4f7fc' : variant === 'slow' ? '#4d5d6b' : spec.bodyColor;
+        const fillShoulder =
+          variant === 'hit' ? '#ffffff' : variant === 'slow' ? '#3a4854' : spec.shoulderColor;
+        const fillHelm =
+          variant === 'hit' ? '#ffffff' : variant === 'slow' ? '#56697a' : spec.helmColor;
+        const fillAccent = variant === 'hit' ? '#ffffff' : spec.accentColor;
+
         // Ground contact shadow
         ctx.fillStyle = 'rgba(8, 11, 16, 0.36)';
         ctx.beginPath();
-        ctx.ellipse(-1.5, 2.5, r * 0.98, r * 1.12, 0, 0, Math.PI * 2);
+        ctx.ellipse(-1.5, 2.5, r * 1.0, r * 1.12, 0, 0, Math.PI * 2);
         ctx.fill();
 
-        const fillBody =
-          variant === 'hit' ? '#f4f7fc' : variant === 'slow' ? '#4e5964' : spec.bodyColor;
-        const fillShoulder = variant === 'hit' ? '#ffffff' : spec.shoulderColor;
-        const fillHelm = variant === 'hit' ? '#ffffff' : spec.helmColor;
+        if (spec.visualKind === 'spider') {
+          // 8 articulated top-down inked arachnid legs
+          ctx.strokeStyle = '#0c1014';
+          ctx.lineWidth = spec.isBoss ? 3.2 : 2.1;
+          ctx.lineCap = 'round';
+          ctx.lineJoin = 'round';
+          const legAngles = [-0.95, -0.42, 0.22, 0.78];
+          for (const side of [-1, 1]) {
+            for (const ang of legAngles) {
+              const kx = Math.cos(ang) * r * 1.05;
+              const ky = side * (r * 0.78 + Math.sin(Math.abs(ang)) * r * 0.45);
+              const fx = Math.cos(ang) * r * 1.55;
+              const fy = side * (r * 1.38 + (ang > 0 ? r * 0.15 : -r * 0.1));
+              ctx.beginPath();
+              ctx.moveTo(0, side * r * 0.3);
+              ctx.lineTo(kx, ky);
+              ctx.lineTo(fx, fy);
+              ctx.stroke();
+            }
+          }
 
-        // Weapon / Shield silhouette protruding forward (top-down inked look matching reference!)
-        ctx.strokeStyle = '#0e1316';
-        ctx.lineWidth = 2;
-
-        if (arch === 'orc_shield') {
-          ctx.fillStyle = '#3d4754';
+          // Rear venom abdomen
+          ctx.fillStyle = fillShoulder;
+          ctx.strokeStyle = '#0b0e12';
+          ctx.lineWidth = spec.isBoss ? 2.6 : 1.9;
           ctx.beginPath();
-          ctx.ellipse(r * 0.82, 0, r * 0.36, r * 0.92, 0, 0, Math.PI * 2);
+          ctx.ellipse(-r * 0.45, 0, r * 0.76, r * 0.66, 0, 0, Math.PI * 2);
           ctx.fill();
           ctx.stroke();
-        } else if (arch === 'orc_brute' || arch === 'orc_warlord') {
-          ctx.fillStyle = '#3a3430';
+
+          // Glowing venom hourglass / chevron marking
+          ctx.fillStyle = fillAccent;
           ctx.beginPath();
-          ctx.roundRect(r * 0.25, r * 0.55, r * 1.05, r * 0.34, 3);
+          ctx.moveTo(-r * 0.15, 0);
+          ctx.lineTo(-r * 0.55, -r * 0.28);
+          ctx.lineTo(-r * 0.78, 0);
+          ctx.lineTo(-r * 0.55, r * 0.28);
+          ctx.closePath();
+          ctx.fill();
+
+          // Cephalothorax head
+          ctx.fillStyle = fillBody;
+          ctx.beginPath();
+          ctx.arc(r * 0.35, 0, r * 0.48, 0, Math.PI * 2);
           ctx.fill();
           ctx.stroke();
-          if (arch === 'orc_warlord') {
+
+          // Mandibles + glowing eye cluster
+          ctx.strokeStyle = fillAccent;
+          ctx.lineWidth = spec.isBoss ? 2.4 : 1.6;
+          ctx.beginPath();
+          ctx.moveTo(r * 0.7, -r * 0.22);
+          ctx.lineTo(r * 1.05, -r * 0.12);
+          ctx.moveTo(r * 0.7, r * 0.22);
+          ctx.lineTo(r * 1.05, r * 0.12);
+          ctx.stroke();
+
+          ctx.fillStyle = fillAccent;
+          for (const ey of [-r * 0.18, 0, r * 0.18]) {
             ctx.beginPath();
-            ctx.roundRect(r * 0.25, -r * 0.89, r * 1.05, r * 0.34, 3);
+            ctx.arc(r * 0.62, ey, spec.isBoss ? 2.4 : 1.4, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        } else if (spec.visualKind === 'quadruped') {
+          // Elongated top-down beast silhouette (Ice Wolf / Hellhound)
+          ctx.strokeStyle = '#0c1014';
+          ctx.lineWidth = 2.0;
+
+          // Swept tail
+          ctx.fillStyle = fillShoulder;
+          ctx.beginPath();
+          ctx.moveTo(-r * 0.75, 0);
+          ctx.lineTo(-r * 1.55, -r * 0.24);
+          ctx.lineTo(-r * 1.45, r * 0.22);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+
+          // Paws tucked under stride
+          ctx.fillStyle = fillHelm;
+          for (const py of [-r * 0.56, r * 0.56]) {
+            ctx.beginPath();
+            ctx.ellipse(r * 0.35, py, r * 0.32, r * 0.18, 0, 0, Math.PI * 2);
             ctx.fill();
             ctx.stroke();
           }
-        } else if (arch === 'orc_shaman') {
-          ctx.strokeStyle = '#3d2c22';
-          ctx.lineWidth = 2.6;
+
+          // Sleek muscular torso
+          ctx.fillStyle = fillShoulder;
           ctx.beginPath();
-          ctx.moveTo(0, r * 0.6);
-          ctx.lineTo(r * 1.35, r * 0.65);
+          ctx.ellipse(-r * 0.08, 0, r * 1.05, r * 0.62, 0, 0, Math.PI * 2);
+          ctx.fill();
           ctx.stroke();
-          ctx.fillStyle = '#f5a623';
+
+          // Spine fur / fiery volcanic crest
+          ctx.fillStyle = fillAccent;
           ctx.beginPath();
-          ctx.arc(r * 1.4, r * 0.65, 3.6, 0, Math.PI * 2);
+          ctx.ellipse(-r * 0.15, 0, r * 0.64, r * 0.2, 0, 0, Math.PI * 2);
+          ctx.fill();
+
+          // Pointed head & ears
+          ctx.fillStyle = fillBody;
+          ctx.beginPath();
+          ctx.moveTo(r * 1.32, 0);
+          ctx.lineTo(r * 0.45, -r * 0.48);
+          ctx.lineTo(r * 0.28, 0);
+          ctx.lineTo(r * 0.45, r * 0.48);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+
+          // Glowing eyes
+          ctx.fillStyle = fillAccent;
+          ctx.beginPath();
+          ctx.arc(r * 0.78, -r * 0.16, 1.5, 0, Math.PI * 2);
+          ctx.arc(r * 0.78, r * 0.16, 1.5, 0, Math.PI * 2);
+          ctx.fill();
+        } else if (spec.visualKind === 'skeleton') {
+          // Undead skeleton / lich top-down silhouette with crisp bone skull & cloak/shield
+          ctx.strokeStyle = '#0c1014';
+          ctx.lineWidth = spec.isBoss ? 2.6 : 1.9;
+
+          if (spec.role === 'shield') {
+            ctx.fillStyle = '#cfc7af';
+            ctx.beginPath();
+            ctx.ellipse(r * 0.85, 0, r * 0.34, r * 0.94, 0, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.stroke();
+          } else if (spec.role === 'caster' || spec.role === 'boss') {
+            ctx.strokeStyle = '#2d3538';
+            ctx.lineWidth = spec.isBoss ? 3.2 : 2.4;
+            ctx.beginPath();
+            ctx.moveTo(-r * 0.1, r * 0.62);
+            ctx.lineTo(r * 1.42, r * 0.66);
+            ctx.stroke();
+            ctx.fillStyle = fillAccent;
+            ctx.beginPath();
+            ctx.arc(r * 1.45, r * 0.66, spec.isBoss ? 5.2 : 3.6, 0, Math.PI * 2);
+            ctx.fill();
+          } else {
+            ctx.fillStyle = '#8b989c';
+            ctx.beginPath();
+            ctx.roundRect(r * 0.38, r * 0.42, r * 0.82, r * 0.22, 2);
+            ctx.fill();
+            ctx.stroke();
+          }
+
+          // Tattered dark cloak / bony shoulders
+          ctx.fillStyle = fillShoulder;
+          ctx.beginPath();
+          ctx.ellipse(-r * 0.14, 0, r * 0.74, r * 1.0, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+
+          // Exposed rib / bone pauldrons
+          ctx.fillStyle = fillBody;
+          ctx.beginPath();
+          ctx.ellipse(-r * 0.04, -r * 0.56, r * 0.34, r * 0.28, 0, 0, Math.PI * 2);
+          ctx.ellipse(-r * 0.04, r * 0.56, r * 0.34, r * 0.28, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+
+          // Stark pale skull on top
+          ctx.fillStyle = fillHelm;
+          ctx.beginPath();
+          ctx.arc(r * 0.22, 0, r * 0.46, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+
+          // Dark eye sockets with spectral emerald glint
+          ctx.fillStyle = '#0a0e10';
+          ctx.beginPath();
+          ctx.arc(r * 0.36, -r * 0.16, r * 0.13, 0, Math.PI * 2);
+          ctx.arc(r * 0.36, r * 0.16, r * 0.13, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = fillAccent;
+          ctx.beginPath();
+          ctx.arc(r * 0.38, -r * 0.16, r * 0.06, 0, Math.PI * 2);
+          ctx.arc(r * 0.38, r * 0.16, r * 0.06, 0, Math.PI * 2);
+          ctx.fill();
+
+          // Lich King crown spikes
+          if (spec.isBoss) {
+            ctx.strokeStyle = fillAccent;
+            ctx.lineWidth = 2.8;
+            ctx.beginPath();
+            ctx.moveTo(0, -r * 0.45);
+            ctx.lineTo(-r * 0.45, -r * 0.85);
+            ctx.moveTo(0, r * 0.45);
+            ctx.lineTo(-r * 0.45, r * 0.85);
+            ctx.moveTo(-r * 0.18, 0);
+            ctx.lineTo(-r * 0.72, 0);
+            ctx.stroke();
+          }
+        } else if (spec.visualKind === 'golem') {
+          // Massive angular hulk (Magma Golem, Frost Yeti, Frost Titan, Bark Guardian, Abomination)
+          ctx.strokeStyle = '#0c1014';
+          ctx.lineWidth = spec.isBoss ? 2.8 : 2.2;
+
+          // Heavy forward fists / claws
+          ctx.fillStyle = fillShoulder;
+          for (const side of [-1, 1]) {
+            ctx.beginPath();
+            ctx.roundRect(r * 0.22, side * r * 0.62 - r * 0.24, r * 0.72, r * 0.48, 4);
+            ctx.fill();
+            ctx.stroke();
+          }
+
+          // Broad angular rocky/shaggy slab shoulders
+          ctx.fillStyle = fillShoulder;
+          ctx.beginPath();
+          ctx.moveTo(-r * 0.76, -r * 0.65);
+          ctx.lineTo(r * 0.32, -r * 1.06);
+          ctx.lineTo(r * 0.74, -r * 0.45);
+          ctx.lineTo(r * 0.74, r * 0.45);
+          ctx.lineTo(r * 0.32, r * 1.06);
+          ctx.lineTo(-r * 0.76, r * 0.65);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+
+          // Inner torso plate
+          ctx.fillStyle = fillBody;
+          ctx.beginPath();
+          ctx.ellipse(0, 0, r * 0.62, r * 0.74, 0, 0, Math.PI * 2);
+          ctx.fill();
+
+          // Glowing magma fissures / ice shards / emerald stitches across back
+          ctx.strokeStyle = fillAccent;
+          ctx.lineWidth = spec.isBoss ? 2.8 : 2.0;
+          ctx.beginPath();
+          ctx.moveTo(-r * 0.42, -r * 0.42);
+          ctx.lineTo(0, 0);
+          ctx.lineTo(-r * 0.42, r * 0.42);
+          ctx.moveTo(0, 0);
+          ctx.lineTo(r * 0.34, 0);
+          ctx.stroke();
+
+          // Compact armored crest / head
+          ctx.fillStyle = fillHelm;
+          ctx.strokeStyle = '#0c1014';
+          ctx.lineWidth = 2.0;
+          ctx.beginPath();
+          ctx.arc(r * 0.28, 0, r * 0.42, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+        } else if (spec.visualKind === 'demon') {
+          // Demonic legion silhouette with swept obsidian horns & bat wings on Archdemon Lord
+          ctx.strokeStyle = '#0c1014';
+          ctx.lineWidth = spec.isBoss ? 2.8 : 2.1;
+
+          // Dramatic spread bat wings for Archdemon Boss
+          if (spec.isBoss) {
+            ctx.fillStyle = '#290d14';
+            for (const side of [-1, 1]) {
+              ctx.beginPath();
+              ctx.moveTo(-r * 0.1, side * r * 0.45);
+              ctx.lineTo(-r * 0.68, side * r * 1.85);
+              ctx.lineTo(-r * 1.38, side * r * 1.32);
+              ctx.lineTo(-r * 0.95, side * r * 0.52);
+              ctx.closePath();
+              ctx.fill();
+              ctx.stroke();
+            }
+          }
+
+          // Role weapon
+          if (spec.role === 'shield') {
+            ctx.fillStyle = '#221821';
+            ctx.beginPath();
+            ctx.ellipse(r * 0.84, 0, r * 0.36, r * 0.94, 0, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.stroke();
+            ctx.strokeStyle = fillAccent;
+            ctx.lineWidth = 1.8;
+            ctx.beginPath();
+            ctx.moveTo(r * 0.84, -r * 0.65);
+            ctx.lineTo(r * 0.84, r * 0.65);
+            ctx.stroke();
+          } else if (spec.role === 'caster') {
+            ctx.strokeStyle = '#2b131c';
+            ctx.lineWidth = 2.6;
+            ctx.beginPath();
+            ctx.moveTo(0, r * 0.6);
+            ctx.lineTo(r * 1.38, r * 0.64);
+            ctx.stroke();
+            ctx.fillStyle = fillAccent;
+            ctx.beginPath();
+            ctx.arc(r * 1.42, r * 0.64, 4.0, 0, Math.PI * 2);
+            ctx.fill();
+          } else {
+            ctx.fillStyle = '#2e1b22';
+            ctx.beginPath();
+            ctx.roundRect(r * 0.3, r * 0.48, r * 0.88, r * 0.28, 2);
+            ctx.fill();
+            ctx.stroke();
+          }
+
+          // Broad demonic shoulders
+          ctx.fillStyle = fillShoulder;
+          ctx.strokeStyle = '#0c1014';
+          ctx.lineWidth = spec.isBoss ? 2.6 : 2.0;
+          ctx.beginPath();
+          ctx.ellipse(-r * 0.08, 0, r * 0.76, r * 1.04, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+
+          ctx.fillStyle = fillBody;
+          ctx.beginPath();
+          ctx.ellipse(r * 0.05, 0, r * 0.6, r * 0.74, 0, 0, Math.PI * 2);
+          ctx.fill();
+
+          // Horned head
+          ctx.fillStyle = fillHelm;
+          ctx.beginPath();
+          ctx.arc(r * 0.22, 0, r * 0.46, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+
+          // Curved demonic horns (swept forward-outward)
+          ctx.strokeStyle = spec.isBoss ? fillAccent : '#d8c5a8';
+          ctx.lineWidth = spec.isBoss ? 3.2 : 2.1;
+          ctx.lineCap = 'round';
+          ctx.beginPath();
+          ctx.moveTo(r * 0.14, -r * 0.36);
+          ctx.quadraticCurveTo(r * 0.45, -r * 0.85, r * 0.82, -r * 0.72);
+          ctx.moveTo(r * 0.14, r * 0.36);
+          ctx.quadraticCurveTo(r * 0.45, r * 0.85, r * 0.82, r * 0.72);
+          ctx.stroke();
+
+          // Ember eyes
+          ctx.fillStyle = fillAccent;
+          ctx.beginPath();
+          ctx.arc(r * 0.46, -r * 0.14, spec.isBoss ? 2.4 : 1.5, 0, Math.PI * 2);
+          ctx.arc(r * 0.46, r * 0.14, spec.isBoss ? 2.4 : 1.5, 0, Math.PI * 2);
           ctx.fill();
         } else {
-          ctx.fillStyle = '#3b434b';
+          // Classic top-down inked humanoid warrior (Orcs, Frost Raiders/Guards, Goblins, Trolls, Druids, Ghouls)
+          ctx.strokeStyle = '#0e1316';
+          ctx.lineWidth = 2;
+
+          if (spec.role === 'shield') {
+            ctx.fillStyle = spec.themeId === 'glacier' ? '#79a8c9' : '#3d4754';
+            ctx.beginPath();
+            ctx.ellipse(r * 0.82, 0, r * 0.36, r * 0.92, 0, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.stroke();
+          } else if (spec.role === 'brute' || spec.role === 'boss') {
+            ctx.fillStyle = '#3a3430';
+            ctx.beginPath();
+            ctx.roundRect(r * 0.25, r * 0.55, r * 1.05, r * 0.34, 3);
+            ctx.fill();
+            ctx.stroke();
+            if (spec.role === 'boss') {
+              ctx.beginPath();
+              ctx.roundRect(r * 0.25, -r * 0.89, r * 1.05, r * 0.34, 3);
+              ctx.fill();
+              ctx.stroke();
+            }
+          } else if (spec.role === 'caster') {
+            ctx.strokeStyle = '#3d2c22';
+            ctx.lineWidth = 2.6;
+            ctx.beginPath();
+            ctx.moveTo(0, r * 0.6);
+            ctx.lineTo(r * 1.35, r * 0.65);
+            ctx.stroke();
+            ctx.fillStyle = fillAccent;
+            ctx.beginPath();
+            ctx.arc(r * 1.4, r * 0.65, 3.6, 0, Math.PI * 2);
+            ctx.fill();
+          } else {
+            ctx.fillStyle = '#3b434b';
+            ctx.beginPath();
+            ctx.roundRect(r * 0.35, r * 0.45, r * 0.72, r * 0.28, 2);
+            ctx.fill();
+            ctx.stroke();
+          }
+
+          // Broad top-down shoulders & hunched back
+          ctx.fillStyle = fillShoulder;
+          ctx.strokeStyle = '#0c1014';
+          ctx.lineWidth = spec.isBoss ? 2.8 : 2.1;
           ctx.beginPath();
-          ctx.roundRect(r * 0.35, r * 0.45, r * 0.72, r * 0.28, 2);
+          ctx.ellipse(-r * 0.08, 0, r * 0.78, r * 1.06, 0, 0, Math.PI * 2);
           ctx.fill();
           ctx.stroke();
-        }
 
-        // Broad top-down shoulders & hunched back
-        ctx.fillStyle = fillShoulder;
-        ctx.strokeStyle = '#0c1014';
-        ctx.lineWidth = spec.isBoss ? 2.8 : 2.1;
-        ctx.beginPath();
-        ctx.ellipse(-r * 0.08, 0, r * 0.78, r * 1.06, 0, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.stroke();
-
-        // Inner torso highlight
-        ctx.fillStyle = fillBody;
-        ctx.beginPath();
-        ctx.ellipse(r * 0.05, 0, r * 0.62, r * 0.76, 0, 0, Math.PI * 2);
-        ctx.fill();
-
-        // Head / Iron helm circle on top
-        ctx.fillStyle = fillHelm;
-        ctx.strokeStyle = '#0c1014';
-        ctx.lineWidth = spec.isBoss ? 2.4 : 1.9;
-        ctx.beginPath();
-        ctx.arc(r * 0.22, 0, r * 0.48, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.stroke();
-
-        // Boss horned helmet crest
-        if (spec.isBoss) {
-          ctx.strokeStyle = '#d4c9b0';
-          ctx.lineWidth = 3;
+          // Inner torso highlight
+          ctx.fillStyle = fillBody;
           ctx.beginPath();
-          ctx.moveTo(r * 0.1, -r * 0.44);
-          ctx.lineTo(r * 0.55, -r * 0.82);
-          ctx.moveTo(r * 0.1, r * 0.44);
-          ctx.lineTo(r * 0.55, r * 0.82);
+          ctx.ellipse(r * 0.05, 0, r * 0.62, r * 0.76, 0, 0, Math.PI * 2);
+          ctx.fill();
+
+          // Head / Iron helm circle on top
+          ctx.fillStyle = fillHelm;
+          ctx.strokeStyle = '#0c1014';
+          ctx.lineWidth = spec.isBoss ? 2.4 : 1.9;
+          ctx.beginPath();
+          ctx.arc(r * 0.22, 0, r * 0.48, 0, Math.PI * 2);
+          ctx.fill();
           ctx.stroke();
+
+          // Boss horned helmet crest
+          if (spec.isBoss) {
+            ctx.strokeStyle = '#d4c9b0';
+            ctx.lineWidth = 3;
+            ctx.beginPath();
+            ctx.moveTo(r * 0.1, -r * 0.44);
+            ctx.lineTo(r * 0.55, -r * 0.82);
+            ctx.moveTo(r * 0.1, r * 0.44);
+            ctx.lineTo(r * 0.55, r * 0.82);
+            ctx.stroke();
+          }
         }
 
         this.orcSprites.set(`${arch}_${variant}`, off);
@@ -2483,6 +3006,7 @@ export class TowerDefenseEngine {
   }
 
   private renderEnemies(ctx: CanvasRenderingContext2D) {
+    const auraColor = LEVEL_THEMES[this.map.themeId].auraColor;
     for (let i = 0; i < this.enemies.length; i++) {
       const e = this.enemies[i];
       const r = e.radius;
@@ -2507,22 +3031,28 @@ export class TowerDefenseEngine {
 
       ctx.drawImage(sprite, -half, -half);
 
-      // Telegraph aura windup ring for Shaman / Warlord
+      // Telegraph aura windup ring for Faction Caster / Boss
       if (!e.dying && e.telegraphTimer > 0) {
         const progress = 1 - e.telegraphTimer / 0.55;
-        ctx.strokeStyle = `rgba(245, 166, 35, ${(0.85 - progress * 0.4).toFixed(2)})`;
+        ctx.save();
+        ctx.globalAlpha = Math.max(0.2, 0.85 - progress * 0.4);
+        ctx.strokeStyle = auraColor;
         ctx.lineWidth = 2.6;
         ctx.beginPath();
         ctx.arc(0, 0, r + 6 + progress * 34, 0, Math.PI * 2);
         ctx.stroke();
+        ctx.restore();
       }
 
       if (e.hasteTimer > 0 && !e.dying) {
-        ctx.strokeStyle = 'rgba(245, 166, 35, 0.75)';
+        ctx.save();
+        ctx.globalAlpha = 0.78;
+        ctx.strokeStyle = auraColor;
         ctx.lineWidth = 1.6;
         ctx.beginPath();
         ctx.arc(0, 0, r + 2.5, 0, Math.PI * 2);
         ctx.stroke();
+        ctx.restore();
       }
 
       ctx.restore();
@@ -2862,7 +3392,8 @@ export class TowerDefenseEngine {
   }
 
   private renderWallTorches(ctx: CanvasRenderingContext2D) {
-    // Physical wall brazier sconce fixtures with lightweight animated ember flicker
+    // Physical wall brazier sconce fixtures with biome-colored animated flame flicker
+    const theme = LEVEL_THEMES[this.map.themeId];
     for (let i = 0; i < this.map.torches.length; i++) {
       const t = this.map.torches[i];
       const pulse = 1 + Math.sin(this.visualTime * 8 + i * 2.7) * 0.09;
@@ -2870,7 +3401,7 @@ export class TowerDefenseEngine {
       ctx.translate(t.x, t.y);
 
       // Subtle animated inner torch halo
-      ctx.fillStyle = 'rgba(255, 198, 118, 0.18)';
+      ctx.fillStyle = theme.torchHaloRgba;
       ctx.beginPath();
       ctx.arc(0, 0, 26 * pulse, 0, Math.PI * 2);
       ctx.fill();
@@ -2882,8 +3413,8 @@ export class TowerDefenseEngine {
       ctx.fillRect(-7, -7, 14, 14);
       ctx.strokeRect(-7, -7, 14, 14);
 
-      // Glowing amber brazier gem
-      ctx.fillStyle = '#f5a623';
+      // Glowing themed brazier gem
+      ctx.fillStyle = theme.torchFlameColor;
       ctx.strokeStyle = '#090b0f';
       ctx.lineWidth = 2.4;
       ctx.beginPath();
@@ -2891,7 +3422,7 @@ export class TowerDefenseEngine {
       ctx.fill();
       ctx.stroke();
 
-      ctx.fillStyle = '#fff0be';
+      ctx.fillStyle = theme.torchCoreColor;
       ctx.beginPath();
       ctx.arc(-1, -1, 3.4 * pulse, 0, Math.PI * 2);
       ctx.fill();
@@ -2991,10 +3522,14 @@ export class TowerDefenseEngine {
       }
     }
 
+    const theme = LEVEL_THEMES[this.map.themeId];
     this.callbacks.onHudUpdate({
       mapId: this.map.id,
       mapIndex: this.map.index,
       mapName: this.map.name,
+      themeId: this.map.themeId,
+      themeName: theme.themeName,
+      factionPlural: theme.factionPlural,
       mapSeed: this.map.seed ?? 0,
       wave: this.wave,
       waveTitle: this.currentWavePlan?.title ?? 'Preparación de Defensa',

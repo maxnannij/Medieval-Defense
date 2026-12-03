@@ -1,6 +1,7 @@
 import { Lock, Play, RotateCcw, Sparkles, Volume2, VolumeX } from 'lucide-react';
 import { MAPS } from '../game/maps';
 import { TOWER_SPECS } from '../game/rules';
+import { LEVEL_THEMES } from '../game/themes';
 import type { ProfileSaveData } from '../game/types';
 import { TitleCrestSvg } from './Icons';
 
@@ -83,8 +84,8 @@ export function TitleScreen({
         </div>
 
         <p className="text-xs sm:text-[13px] text-[#c7d1e2] leading-snug max-w-[560px] mb-3 hud-text-stroke">
-          Cada partida genera una caverna procedural distinta. Empiezas solo con la Ballesta:
-          alcanza la oleada 15 para desbloquear nuevas fortalezas y torretas.
+          Cada fortaleza cambia de bioma y horda enemiga en mapas procedurales gigantes. Alcanza la
+          oleada 15 para desbloquear nuevos mundos y torretas.
         </p>
 
         {/* 5-Level Campaign Selector (2 compact rows on sm+) */}
@@ -104,12 +105,14 @@ export function TitleScreen({
               const isSelected = map.id === selectedMap.id;
               const bestWave = profile.bestWaveByMap[map.id] ?? 0;
               const towerName = TOWER_SPECS[map.unlocksTower].name;
+              const theme = LEVEL_THEMES[map.themeId];
 
               return (
                 <button
                   key={map.id}
                   type="button"
                   disabled={!unlocked}
+                  data-testid={`map-card-${map.id}`}
                   onClick={() => onSelectMap(map.id)}
                   className={`text-left px-2.5 py-2 rounded-lg border transition-colors ${
                     !unlocked
@@ -120,22 +123,28 @@ export function TitleScreen({
                   }`}
                 >
                   <div className="flex items-start justify-between gap-1.5 mb-0.5">
-                    <span className="font-display text-xs font-bold leading-tight truncate">
-                      {map.index + 1}. {map.name}
+                    <span className="flex items-center gap-1.5 min-w-0">
+                      <span
+                        className="w-2 h-2 rounded-full shrink-0"
+                        style={{
+                          backgroundColor: unlocked ? theme.badgeColor : '#4b5568',
+                        }}
+                      />
+                      <span className="font-display text-xs font-bold leading-tight truncate">
+                        {map.index + 1}. {map.name}
+                      </span>
                     </span>
                     {!unlocked && <Lock className="w-3 h-3 shrink-0 mt-0.5 text-[#768296]" />}
                   </div>
-                  <div className="text-[10.5px] text-[#95a3b8] leading-tight mb-1 truncate">
-                    {unlocked
-                      ? `Torreta: ${towerName}`
-                      : `Ol. 15 Nv.${map.index} → ${towerName}`}
+                  <div className="text-[10.5px] text-[#b4c1d6] leading-tight mb-0.5 truncate">
+                    {theme.themeName} · {theme.factionPlural}
                   </div>
-                  <div className="flex items-center justify-between text-[10.5px] font-mono-num">
+                  <div className="flex items-center justify-between text-[10px] font-mono-num">
                     <span className={unlocked ? 'text-[#f5c451]' : 'text-[#677285]'}>
-                      {map.difficultyLabel}
+                      {unlocked ? towerName : `Ol.15 Nv.${map.index}`}
                     </span>
                     <span className="text-[#aeb9cb]">
-                      {bestWave > 0 ? `Réc. Ol.${bestWave}` : unlocked ? 'Sin récord' : 'Bloqueado'}
+                      {bestWave > 0 ? `Réc. Ol.${bestWave}` : unlocked ? map.difficultyLabel : 'Bloqueado'}
                     </span>
                   </div>
                 </button>
