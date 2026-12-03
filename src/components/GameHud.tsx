@@ -134,7 +134,9 @@ export function GameHud({
           {/* Wave Progress toward Wave 15 / Endless */}
           <div className="leading-none">
             <div className="text-[10px] font-semibold uppercase tracking-wider text-[#9aa7bd]">
-              {hud.mapName} · {endlessReached ? 'Modo Infinito' : `Meta Ol. ${hud.unlockWaveTarget}`}
+              {hud.mapName}
+              {hud.mapSeed > 0 ? ` · Mapa #${hud.mapSeed}` : ''} ·{' '}
+              {endlessReached ? 'Modo Infinito' : `Meta Ol. ${hud.unlockWaveTarget}`}
             </div>
             <div className="flex items-baseline gap-2 mt-0.5">
               <span

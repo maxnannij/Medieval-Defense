@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { MAPS } from './maps';
+import { generateProceduralMap } from './procedural';
 import {
   BASE_MAX_TOWER_LEVEL,
   TOWER_ORDER,
@@ -53,16 +54,45 @@ test('only the first tower is unlocked initially and each unlocked fortress unlo
   }
 });
 
-test('rebalanced level 1 ballista cannot trivially shred wave 1 orcs', () => {
+test('restored level 1 ballista deals punchy damage against wave 1 orcs', () => {
   const tree = createDefaultSkillTree();
   const stats = computeTowerStats('ballista', 1, null, null, tree);
   const gruntHp = getEnemyScaledHp('orc_grunt', 1, 0);
-  const dmgPerShot = calculateDamageAfterArmor(stats.damage, 0.08, stats.armorPiercing);
+  const dmgPerShot = calculateDamageAfterArmor(stats.damage, 0, stats.armorPiercing);
   const shotsToKill = Math.ceil(gruntHp / dmgPerShot);
-  assert.ok(
-    shotsToKill >= 8,
-    `Expected Lv1 ballista to require at least 8 shots against a Wave 1 Orc Grunt, got ${shotsToKill}`
-  );
+  assert.equal(stats.damage, 20);
+  assert.equal(gruntHp, 56);
+  assert.equal(shotsToKill, 3);
+});
+
+test('procedural map generator produces varied, deterministic, and connected caverns across all 5 fortresses', () => {
+  for (const template of MAPS) {
+    const mapA = generateProceduralMap(template.id, 12345);
+    const mapA2 = generateProceduralMap(template.id, 12345);
+    const mapB = generateProceduralMap(template.id, 98765);
+
+    // Deterministic for same seed
+    assert.deepEqual(mapA.obstacles, mapA2.obstacles);
+    assert.deepEqual(mapA.buildPads, mapA2.buildPads);
+
+    // Varied across different seeds
+    const differentGeometry =
+      JSON.stringify(mapA.obstacles) !== JSON.stringify(mapB.obstacles) ||
+      mapA.goal.x !== mapB.goal.x;
+    assert.ok(differentGeometry, `Expected seeds 12345 and 98765 to differ on ${template.id}`);
+
+    // Both maps must have >=10 build pads and connected flow fields from every spawn to the gate
+    for (const procMap of [mapA, mapB]) {
+      assert.ok(procMap.buildPads.length >= 10, `Expected >=10 pads on ${procMap.id}`);
+      const field = buildFlowField(procMap);
+      for (const sp of procMap.spawns) {
+        const cx = sp.x + sp.w * 0.5;
+        const cy = sp.y + sp.h * 0.5;
+        const sample = sampleFlowField(field, cx, cy);
+        assert.ok(sample.dist < 1e6, `Procedural ${procMap.id} seed ${procMap.seed} must connect spawn to goal`);
+      }
+    }
+  }
 });
 
 test('skill tree purchases unlock extra tower levels up to 10 and block locked towers', () => {

@@ -1,5 +1,6 @@
 import { soundEngine } from './audio';
 import { MAPS, WORLD_HEIGHT, WORLD_WIDTH, getMapById } from './maps';
+import { createRandomMapSeed, generateProceduralMap } from './procedural';
 import {
   ENEMY_SPECS,
   TOWER_SPECS,
@@ -88,7 +89,7 @@ export interface EngineCallbacks {
 
 const PARTICLE_POOL_SIZE = 600;
 const FLOATING_TEXT_POOL_SIZE = 48;
-const VOLLEY_MAX_COOLDOWN = 28;
+const VOLLEY_MAX_COOLDOWN = 24;
 const VOLLEY_RADIUS = 115;
 const AUTO_WAVE_DELAY = 14;
 const HASH_CELL_SIZE = 36;
@@ -335,8 +336,9 @@ export class TowerDefenseEngine {
     }
   }
 
-  startNewGame(mapId: string) {
-    const map = getMapById(mapId);
+  startNewGame(mapId: string, customSeed?: number) {
+    const seed = customSeed ?? createRandomMapSeed();
+    const map = generateProceduralMap(mapId, seed);
     this.loadMapGeometry(map);
     this.clearSimulationEntities();
 
@@ -371,7 +373,10 @@ export class TowerDefenseEngine {
   }
 
   restoreSavedRun(saved: SavedRunState) {
-    const map = getMapById(saved.mapId);
+    const map =
+      typeof saved.mapSeed === 'number' && saved.mapSeed > 0
+        ? generateProceduralMap(saved.mapId, saved.mapSeed)
+        : getMapById(saved.mapId);
     this.loadMapGeometry(map);
     this.clearSimulationEntities();
 
@@ -430,6 +435,7 @@ export class TowerDefenseEngine {
   exportCurrentRunState(): SavedRunState {
     return {
       mapId: this.map.id,
+      mapSeed: this.map.seed,
       wave: this.waveActive ? Math.max(0, this.wave - 1) : this.wave,
       gold: Math.round(this.gold),
       lives: Math.max(1, Math.round(this.lives)),
@@ -998,8 +1004,8 @@ export class TowerDefenseEngine {
     soundEngine.playWarHorn();
     this.trauma = Math.min(1, this.trauma + 0.35);
 
-    const arrowCount = 24;
-    const waveScaledDmg = Math.round(30 + this.wave * 7);
+    const arrowCount = 26;
+    const waveScaledDmg = Math.round(45 + this.wave * 11);
     for (let i = 0; i < arrowCount; i++) {
       const a = Math.random() * Math.PI * 2;
       const r = Math.sqrt(Math.random()) * VOLLEY_RADIUS;
@@ -2835,6 +2841,7 @@ export class TowerDefenseEngine {
       mapId: this.map.id,
       mapIndex: this.map.index,
       mapName: this.map.name,
+      mapSeed: this.map.seed ?? 0,
       wave: this.wave,
       waveTitle: this.currentWavePlan?.title ?? 'Preparación de Defensa',
       unlockWaveTarget: this.map.unlockWaveTarget,

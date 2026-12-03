@@ -73,6 +73,7 @@ export interface MapDefinition {
   startingGold: number;
   startingLives: number;
   unlockWaveTarget: number;
+  seed?: number;
 }
 
 export interface SpecializationOption {
@@ -273,6 +274,7 @@ export interface SavedTowerState {
 
 export interface SavedRunState {
   mapId: string;
+  mapSeed?: number;
   wave: number;
   gold: number;
   lives: number;
@@ -298,6 +300,7 @@ export interface HudSnapshot {
   mapId: string;
   mapIndex: number;
   mapName: string;
+  mapSeed: number;
   wave: number;
   waveTitle: string;
   unlockWaveTarget: number;

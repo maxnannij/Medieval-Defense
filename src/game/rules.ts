@@ -41,10 +41,10 @@ export const TOWER_SPECS: Record<TowerType, TowerSpec> = {
     shortRole: 'Precisión · Objetivo único',
     hotkey: '1',
     requiredLevelIndex: 0,
-    cost: 55,
-    baseRange: 205,
-    baseDamage: 11,
-    baseFireRate: 1.45,
+    cost: 50,
+    baseRange: 215,
+    baseDamage: 20,
+    baseFireRate: 1.75,
     accentColor: '#d9a441',
     tier5Specs: [
       {
@@ -85,11 +85,11 @@ export const TOWER_SPECS: Record<TowerType, TowerSpec> = {
     shortRole: 'Área · Control de hordas',
     hotkey: '2',
     requiredLevelIndex: 1,
-    cost: 105,
-    baseRange: 255,
-    baseDamage: 24,
-    baseFireRate: 0.46,
-    baseSplashRadius: 62,
+    cost: 95,
+    baseRange: 265,
+    baseDamage: 46,
+    baseFireRate: 0.56,
+    baseSplashRadius: 68,
     accentColor: '#e07a3d',
     tier5Specs: [
       {
@@ -130,13 +130,13 @@ export const TOWER_SPECS: Record<TowerType, TowerSpec> = {
     shortRole: 'Ralentiza y desgasta',
     hotkey: '3',
     requiredLevelIndex: 2,
-    cost: 85,
-    baseRange: 190,
-    baseDamage: 7,
-    baseFireRate: 0.72,
-    baseSplashRadius: 56,
-    baseSlowFactor: 0.34,
-    slowDuration: 3.1,
+    cost: 80,
+    baseRange: 200,
+    baseDamage: 14,
+    baseFireRate: 0.85,
+    baseSplashRadius: 62,
+    baseSlowFactor: 0.4,
+    slowDuration: 3.5,
     accentColor: '#8d99ae',
     tier5Specs: [
       {
@@ -177,11 +177,11 @@ export const TOWER_SPECS: Record<TowerType, TowerSpec> = {
     shortRole: 'Perfora filas y armadura',
     hotkey: '4',
     requiredLevelIndex: 3,
-    cost: 140,
-    baseRange: 240,
-    baseDamage: 34,
-    baseFireRate: 0.58,
-    basePierceCount: 2,
+    cost: 130,
+    baseRange: 250,
+    baseDamage: 64,
+    baseFireRate: 0.7,
+    basePierceCount: 3,
     armorPiercing: true,
     accentColor: '#c95d4c',
     tier5Specs: [
@@ -223,10 +223,10 @@ export const TOWER_SPECS: Record<TowerType, TowerSpec> = {
     shortRole: 'Anillo ígneo cercano',
     hotkey: '5',
     requiredLevelIndex: 4,
-    cost: 125,
-    baseRange: 138,
-    baseDamage: 15,
-    baseFireRate: 0.88,
+    cost: 115,
+    baseRange: 148,
+    baseDamage: 28,
+    baseFireRate: 1.05,
     armorPiercing: true,
     accentColor: '#f5a623',
     tier5Specs: [
@@ -268,11 +268,11 @@ export const ENEMY_SPECS: Record<EnemyArchetype, EnemySpec> = {
   orc_grunt: {
     archetype: 'orc_grunt',
     name: 'Orco Saqueador',
-    baseHp: 92,
-    speed: 64,
+    baseHp: 56,
+    speed: 62,
     radius: 10.5,
-    armor: 0.08,
-    bounty: 5,
+    armor: 0,
+    bounty: 6,
     gateDamage: 1,
     bodyColor: '#7d927f',
     shoulderColor: '#667a69',
@@ -281,11 +281,11 @@ export const ENEMY_SPECS: Record<EnemyArchetype, EnemySpec> = {
   orc_runner: {
     archetype: 'orc_runner',
     name: 'Orco Explorador',
-    baseHp: 58,
-    speed: 98,
+    baseHp: 34,
+    speed: 96,
     radius: 8.5,
     armor: 0,
-    bounty: 5,
+    bounty: 6,
     gateDamage: 1,
     bodyColor: '#8ba389',
     shoulderColor: '#70876f',
@@ -294,11 +294,11 @@ export const ENEMY_SPECS: Record<EnemyArchetype, EnemySpec> = {
   orc_shield: {
     archetype: 'orc_shield',
     name: 'Orco Escudero',
-    baseHp: 215,
-    speed: 52,
+    baseHp: 135,
+    speed: 50,
     radius: 12.2,
-    armor: 0.48,
-    bounty: 9,
+    armor: 0.36,
+    bounty: 10,
     gateDamage: 1,
     bodyColor: '#6d8075',
     shoulderColor: '#52615b',
@@ -307,11 +307,11 @@ export const ENEMY_SPECS: Record<EnemyArchetype, EnemySpec> = {
   orc_brute: {
     archetype: 'orc_brute',
     name: 'Orco Bruto',
-    baseHp: 440,
-    speed: 45,
+    baseHp: 280,
+    speed: 44,
     radius: 16.5,
-    armor: 0.28,
-    bounty: 15,
+    armor: 0.18,
+    bounty: 17,
     gateDamage: 2,
     bodyColor: '#6c8170',
     shoulderColor: '#556859',
@@ -320,11 +320,11 @@ export const ENEMY_SPECS: Record<EnemyArchetype, EnemySpec> = {
   orc_shaman: {
     archetype: 'orc_shaman',
     name: 'Chamán Orco',
-    baseHp: 195,
-    speed: 58,
+    baseHp: 120,
+    speed: 56,
     radius: 11.5,
-    armor: 0.14,
-    bounty: 12,
+    armor: 0.08,
+    bounty: 14,
     gateDamage: 1,
     bodyColor: '#6c7963',
     shoulderColor: '#53433b',
@@ -333,11 +333,11 @@ export const ENEMY_SPECS: Record<EnemyArchetype, EnemySpec> = {
   orc_warlord: {
     archetype: 'orc_warlord',
     name: 'Jefe de Guerra Orco',
-    baseHp: 2200,
-    speed: 37,
+    baseHp: 1450,
+    speed: 36,
     radius: 23,
-    armor: 0.38,
-    bounty: 75,
+    armor: 0.28,
+    bounty: 85,
     gateDamage: 5,
     bodyColor: '#4b5c4d',
     shoulderColor: '#363f38',
@@ -409,15 +409,15 @@ export function computeTowerStats(
   const lvl = Math.max(1, Math.min(ABSOLUTE_MAX_TOWER_LEVEL, Math.floor(level)));
   const lvlSteps = lvl - 1;
 
-  // Measured linear-ish scaling so upgrades matter without trivializing hordes
-  let damage = spec.baseDamage * (1 + lvlSteps * 0.16) * (1 + skills.damage * 0.06);
-  let fireRate = spec.baseFireRate * (1 + lvlSteps * 0.05) * (1 + skills.fireRate * 0.05);
-  let range = (spec.baseRange + lvlSteps * 6) * (1 + skills.mastery * 0.04);
+  // Restored punchy tower damage & fire-rate scaling across levels 1..10
+  let damage = spec.baseDamage * (1 + lvlSteps * 0.24) * (1 + skills.damage * 0.08);
+  let fireRate = spec.baseFireRate * (1 + lvlSteps * 0.06) * (1 + skills.fireRate * 0.06);
+  let range = (spec.baseRange + lvlSteps * 7) * (1 + skills.mastery * 0.04);
   let splashRadius = spec.baseSplashRadius
-    ? (spec.baseSplashRadius + lvlSteps * 3) * (1 + skills.mastery * 0.05)
+    ? (spec.baseSplashRadius + lvlSteps * 3.5) * (1 + skills.mastery * 0.05)
     : 0;
   let slowFactor = spec.baseSlowFactor
-    ? Math.min(0.74, spec.baseSlowFactor + lvlSteps * 0.02 + skills.mastery * 0.02)
+    ? Math.min(0.76, spec.baseSlowFactor + lvlSteps * 0.02 + skills.mastery * 0.02)
     : 0;
   let slowDuration = (spec.slowDuration ?? 0) * (1 + skills.mastery * 0.05);
   let pierceCount = spec.basePierceCount
@@ -427,13 +427,13 @@ export function computeTowerStats(
   let multiShot = 1;
   let burnDps =
     type === 'brazier'
-      ? (4 + lvl * 1.6) * (1 + skills.mastery * 0.08)
+      ? (8 + lvl * 3.0) * (1 + skills.mastery * 0.08)
       : type === 'tar'
-      ? (3.5 + lvl * 1.1) * (1 + skills.mastery * 0.08)
+      ? (6 + lvl * 2.0) * (1 + skills.mastery * 0.08)
       : 0;
   let bossDamageMultiplier = 1;
   let impactSlowFactor = 0;
-  let knockbackForce = type === 'cannon' ? 85 : 0;
+  let knockbackForce = type === 'cannon' ? 90 : 0;
 
   // Apply Level 5 Specialization
   if (lvl >= 5 && spec5) {
@@ -928,9 +928,9 @@ export function generateWavePlan(waveNumber: number, mapIndex: number): WavePlan
 export function getEnemyScaledHp(archetype: EnemyArchetype, waveNumber: number, mapIndex: number): number {
   const base = ENEMY_SPECS[archetype].baseHp;
   const w = Math.max(1, waveNumber);
-  const linear = 1 + (w - 1) * 0.19;
-  const expBoost = w > 10 ? Math.pow(1.095, w - 10) : 1;
-  const mapScale = 1 + mapIndex * 0.2;
+  const linear = 1 + (w - 1) * 0.16;
+  const expBoost = w > 12 ? Math.pow(1.075, w - 12) : 1;
+  const mapScale = 1 + mapIndex * 0.15;
   return Math.round(base * linear * expBoost * mapScale);
 }
 

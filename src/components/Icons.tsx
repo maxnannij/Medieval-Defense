@@ -4,7 +4,7 @@ export function TitleCrestSvg() {
   return (
     <svg
       viewBox="0 0 420 112"
-      className="w-full max-w-[380px] h-auto"
+      className="w-full max-w-[300px] sm:max-w-[320px] h-auto"
       role="img"
       aria-label="Bastión de Hierro"
     >
